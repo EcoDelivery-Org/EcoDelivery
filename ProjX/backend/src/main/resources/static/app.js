@@ -328,7 +328,7 @@ function renderReservations() {
     const bike = state.bikes.find(b => b.id === r.bikeId);
     const actions = r.status === 'RESERVED'
       ? `<button class="btn btn-sm" data-res-start="${r.id}" data-courier="${r.courierId}">Iniciar</button>
-         <button class="btn btn-sm btn-danger" data-res-cancel="${r.id}">Cancelar</button>`
+        <button class="btn btn-sm btn-danger" data-res-cancel="${r.id}">Cancelar</button>`
       : '';
     return `
       <tr>
@@ -430,6 +430,26 @@ function setupForms() {
   $('reservationCourierId').addEventListener('change', async () => {
     await loadReservations();
     renderReservations();
+  });
+
+  // US10 (path B): start using the selected e-bike now, without a prior reservation.
+  $('startImmediateBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const courierId = parseInt($('reservationCourierId').value, 10);
+    const bikeId = parseInt($('reservationBikeId').value, 10);
+    if (Number.isNaN(courierId) || Number.isNaN(bikeId)) {
+      toast('Indique o estafeta e selecione uma e-bike.', 'error');
+      return;
+    }
+    btn.disabled = true;
+    await runAction(async () => {
+      const data = await api('/reservations/immediate', {
+        method: 'POST',
+        body: JSON.stringify({ courierId, bikeId })
+      });
+      toast(`Utilização #${data.id} iniciada.`, 'success');
+    });
+    btn.disabled = false;
   });
 
   $('expireHoldsBtn').addEventListener('click', () => runAction(async () => {
