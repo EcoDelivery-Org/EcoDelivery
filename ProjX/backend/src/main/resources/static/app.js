@@ -561,6 +561,26 @@ function setupForms() {
     renderReservations();
   });
 
+  // US10 (path B): start using the selected e-bike now, without a prior reservation.
+  $('startImmediateBtn').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const courierId = parseInt($('reservationCourierId').value, 10);
+    const bikeId = parseInt($('reservationBikeId').value, 10);
+    if (Number.isNaN(courierId) || Number.isNaN(bikeId)) {
+      toast('Indique o estafeta e selecione uma e-bike.', 'error');
+      return;
+    }
+    btn.disabled = true;
+    await runAction(async () => {
+      const data = await api('/reservations/immediate', {
+        method: 'POST',
+        body: JSON.stringify({ courierId, bikeId })
+      });
+      toast(`Utilização #${data.id} iniciada.`, 'success');
+    });
+    btn.disabled = false;
+  });
+
   $('expireHoldsBtn').addEventListener('click', () => runAction(async () => {
     const expired = await api('/reservations/expire', { method: 'POST' });
     toast(expired.length ? `${expired.length} reserva(s) expirada(s).` : 'Nenhuma reserva expirada.');
