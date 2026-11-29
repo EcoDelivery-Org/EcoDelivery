@@ -1,6 +1,7 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -96,7 +97,29 @@ public class MaintenanceService {
 
     /** Closes a ticket: the bike becomes AVAILABLE again (US04, not implemented yet). */
     public MaintenanceTicket closeTicket(Long ticketId, String resolution) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        if (resolution == null || resolution.isBlank()) {
+            throw new IllegalArgumentException("Resolution must not be empty");
+        }
+        MaintenanceTicket ticket = getTicket(ticketId);
+        if (ticket.getStatus() == TicketStatus.CLOSED) {
+            throw new BusinessRuleException("Ticket " + ticketId + " is already closed");
+        }
+        ticket.setStatus(TicketStatus.CLOSED);
+        ticket.setResolution(resolution.trim());
+        ticket.setClosedAt(LocalDateTime.now(clock));
+        MaintenanceTicket saved = ticketRepository.save(ticket);
+
+        Bike bike = saved.getBike();
+        boolean otherOpen = ticketRepository.existsByBikeIdAndStatusNot(bike.getId(), TicketStatus.CLOSED);
+        if (!otherOpen && bike.getStatus() == BikeStatus.MAINTENANCE) {
+            bikeService.changeStatus(bike.getId(), BikeStatus.AVAILABLE);
+        }
+        return saved;
+    }
+
+    public MaintenanceTicket getTicket(Long ticketId) {
+        return ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Ticket " + ticketId + " not found"));
     }
 
     public MaintenanceTicket getTicket(Long ticketId) {

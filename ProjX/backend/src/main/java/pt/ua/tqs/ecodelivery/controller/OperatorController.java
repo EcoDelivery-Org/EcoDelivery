@@ -32,7 +32,7 @@ public class OperatorController {
     /** GET /api/operator/fleet-status (Reserved for US06) */
     @GetMapping("/fleet-status")
     public FleetStatusResponse getFleetStatus() {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return new FleetStatusResponse(bikeService.countByStatus(), maintenanceService.findOpenTickets().size());
     }
 
     /** GET /api/operator/tickets/open (Reserved for US03 / US06) */

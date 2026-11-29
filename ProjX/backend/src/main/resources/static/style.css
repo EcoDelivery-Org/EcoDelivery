@@ -95,7 +95,7 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 
 /* ---------- Stats ---------- */
-.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
 .stat {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 16px; display: flex; flex-direction: column; gap: 4px;

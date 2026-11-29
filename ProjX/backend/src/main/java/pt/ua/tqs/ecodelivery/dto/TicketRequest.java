@@ -10,7 +10,10 @@ import pt.ua.tqs.ecodelivery.model.TicketPriority;
  * @param technician            optional technician to assign the ticket to right away
  */
 public record TicketRequest(
+        @NotNull(message = "Bike id is required")
         Long bikeId,
+
+        @NotBlank(message = "Description is required")
         String description,
         TicketPriority priority,
         DefectCategory defectCategory,

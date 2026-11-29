@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
+import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -50,7 +51,13 @@ public class MaintenanceController {
     /** POST /api/maintenance/tickets/{id}/close?resolution= (US04, not implemented yet) */
     @PostMapping("/{id}/close")
     public TicketResponse closeTicket(@PathVariable Long id, @RequestParam String resolution) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return toResponse(maintenanceService.closeTicket(id, resolution));
+    }
+
+    public static TicketResponse toResponse(MaintenanceTicket t) {
+        return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null, t.getDescription(),
+                t.getPriority(), t.getStatus(), t.getTechnician(), t.getOpenedAt(), t.getSlaDeadline(),
+                t.getClosedAt(), t.getResolution());
     }
 
     /** Maps a ticket to its API representation; also used by the operator controller. */
