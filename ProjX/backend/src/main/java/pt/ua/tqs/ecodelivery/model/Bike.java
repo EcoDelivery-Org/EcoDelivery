@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.model;
 
+import java.time.Instant;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -26,6 +27,12 @@ public class Bike {
     private double cargoCapacityKg;
 
     private int batteryLevel;
+
+    private boolean locked = true;
+
+    private boolean fault;
+
+    private Instant lastTelemetryTimestamp;
 
     @Enumerated(EnumType.STRING)
     private BikeStatus status;
@@ -88,6 +95,30 @@ public class Bike {
 
     public void setBatteryLevel(int batteryLevel) {
         this.batteryLevel = batteryLevel;
+    }
+
+    public boolean isLocked() {
+        return locked;
+    }
+
+    public void setLocked(boolean locked) {
+        this.locked = locked;
+    }
+
+    public boolean isFault() {
+        return fault;
+    }
+
+    public void setFault(boolean fault) {
+        this.fault = fault;
+    }
+
+    public Instant getLastTelemetryTimestamp() {
+        return lastTelemetryTimestamp;
+    }
+
+    public void setLastTelemetryTimestamp(Instant lastTelemetryTimestamp) {
+        this.lastTelemetryTimestamp = lastTelemetryTimestamp;
     }
 
     public BikeStatus getStatus() {
