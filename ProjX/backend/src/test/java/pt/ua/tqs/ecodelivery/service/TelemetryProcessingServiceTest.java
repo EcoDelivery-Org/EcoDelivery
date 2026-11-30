@@ -1,0 +1,103 @@
+package pt.ua.tqs.ecodelivery.service;
+
+import java.time.Instant;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
+import pt.ua.tqs.ecodelivery.model.Bike;
+import pt.ua.tqs.ecodelivery.model.BikeStatus;
+import pt.ua.tqs.ecodelivery.model.Hub;
+import pt.ua.tqs.ecodelivery.port.TelemetryIngestionPort.Reading;
+import pt.ua.tqs.ecodelivery.repository.BikeRepository;
+import pt.ua.tqs.ecodelivery.repository.HubRepository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class TelemetryProcessingServiceTest {
+    private static final Instant TIME = Instant.parse("2026-11-26T14:00:00Z");
+    @Mock BikeRepository bikes;
+    @Mock HubRepository hubs;
+    private TelemetryProcessingService service;
+    private Bike bike;
+
+    @BeforeEach
+    void setup() {
+        service = new TelemetryProcessingService(bikes, hubs);
+        bike = new Bike("EB-1", "Cargo", 40, 50, BikeStatus.RETIRED, false, null);
+        bike.setId(1L);
+    }
+
+    private Reading reading(int battery, Long hub, boolean locked, boolean fault, Instant time) {
+        return new Reading(1L, battery, hub, locked, fault, time);
+    }
+
+    @Test
+    void updatesAllReportedFieldsWithoutChangingLifecycle() {
+        Hub hub = new Hub();
+        hub.setId(2L);
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        when(hubs.findById(2L)).thenReturn(Optional.of(hub));
+        service.ingest(reading(75, 2L, false, true, TIME));
+        assertThat(bike.getBatteryLevel()).isEqualTo(75);
+        assertThat(bike.getCurrentHub()).isSameAs(hub);
+        assertThat(bike.isLocked()).isFalse();
+        assertThat(bike.isFault()).isTrue();
+        assertThat(bike.getLastTelemetryTimestamp()).isEqualTo(TIME);
+        assertThat(bike.getStatus()).isEqualTo(BikeStatus.RETIRED);
+        assertThat(bike.isActive()).isFalse();
+        verify(bikes).save(bike);
+    }
+
+    @Test
+    void acceptsBatteryBoundariesAndNullHub() {
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        service.ingest(reading(0, null, true, false, TIME));
+        assertThat(bike.getBatteryLevel()).isZero();
+        service.ingest(reading(100, null, true, false, TIME.plusSeconds(1)));
+        assertThat(bike.getBatteryLevel()).isEqualTo(100);
+        assertThat(bike.getCurrentHub()).isNull();
+    }
+
+    @Test
+    void rejectsInvalidBatteryAndRequiredValues() {
+        for (Integer battery : new Integer[]{-1, 101, null}) {
+            assertThatThrownBy(() -> service.ingest(new Reading(1L, battery, null, true, false, TIME)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> service.ingest(new Reading(1L, 50, null, null, false, TIME)))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(bikes, never()).save(bike);
+    }
+
+    @Test
+    void rejectsUnknownBikeAndHub() {
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.empty(), Optional.of(bike));
+        assertThatThrownBy(() -> service.ingest(reading(60, null, true, false, TIME)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        when(hubs.findById(2L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.ingest(reading(60, 2L, true, false, TIME)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(bikes, never()).save(bike);
+    }
+
+    @Test
+    void ignoresOlderAndDuplicateTimestamps() {
+        bike.setLastTelemetryTimestamp(TIME);
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        service.ingest(reading(10, null, false, true, TIME.minusSeconds(1)));
+        service.ingest(reading(10, null, false, true, TIME));
+        assertThat(bike.getBatteryLevel()).isEqualTo(50);
+        assertThat(bike.isLocked()).isTrue();
+        assertThat(bike.isFault()).isFalse();
+        verify(bikes, never()).save(bike);
+    }
+}
