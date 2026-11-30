@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -121,6 +125,51 @@ class BillingServiceTest {
         assertThat(billing.calculateOvertimeFee(Duration.ofMinutes(-3))).isEqualByComparingTo("0");
         assertThat(billing.calculateOvertimeFee(Duration.ofMinutes(10))).isEqualByComparingTo("1.00");
         assertThat(billing.calculateOvertimeFee(Duration.ofSeconds(61))).isEqualByComparingTo("0.20");
+    }
+
+    // ---------------------------------------------------------------- US 11: usage fee
+
+    private Reservation session(Duration used) {
+        Reservation r = reservation(null, NOW);
+        r.setActualStart(NOW.minus(used));
+        return r;
+    }
+
+    @ParameterizedTest(name = "{0} used costs {1} €")
+    @CsvSource({
+            "PT0S,       0.00",
+            "PT59M,      0.00",
+            "PT1H,       0.00",
+            "PT1H0M1S,   1.00",
+            "PT2H30M,    2.00",
+            "PT4H,       3.00"})
+    @DisplayName("DEC-19: usage fee = 1 € per started hour, the first hour free")
+    void usageFee(Duration used, BigDecimal expectedFee) {
+        assertThat(billing.calculateUsageFee(used)).isEqualByComparingTo(expectedFee);
+    }
+
+    @Test
+    @DisplayName("DEC-19/DEC-20: the usage fee is recorded with the session as a succeeded (simulated) payment")
+    void chargeUsage() {
+        Reservation session = session(Duration.ofHours(2).plusMinutes(30));
+
+        Payment p = billing.chargeUsage(session);
+
+        assertThat(p.getType()).isEqualTo(PaymentType.USAGE);
+        assertThat(p.getAmount()).isEqualByComparingTo("2.00");
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(p.getGatewayReference()).startsWith("SIM-");
+        assertThat(p.getReservation()).isSameAs(session);
+        assertThat(p.getCourier()).isSameAs(session.getCourier());
+        assertThat(p.getCreatedAt()).isEqualTo(NOW);
+        verify(paymentRepository).save(p);
+    }
+
+    @Test
+    @DisplayName("DEC-26: a usage fee of 0 € (first hour) is not recorded as a payment")
+    void freeUsageIsNotRecorded() {
+        assertThat(billing.chargeUsage(session(Duration.ofMinutes(60)))).isNull();
+        verify(paymentRepository, never()).save(any());
     }
 
     @Test

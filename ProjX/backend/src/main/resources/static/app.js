@@ -371,9 +371,6 @@ function renderReservations() {
     if (r.status === 'RESERVED') {
       actions = `<button class="btn btn-sm" data-res-start="${r.id}" data-courier="${r.courierId}">Iniciar</button>
          <button class="btn btn-sm btn-danger" data-res-cancel="${r.id}">Cancelar</button>`;
-    } else if (r.status === 'IN_USE') {
-      actions = `<select class="select-sm" data-end-hub-for="${r.id}">${hubOptions()}</select>
-         <button class="btn btn-sm btn-primary" data-res-end="${r.id}">Terminar</button>`;
     }
     return `
       <tr>
@@ -670,13 +667,6 @@ function setupTableActions() {
         await api(`/reservations/${btn.dataset.resStart}/start?courierId=${btn.dataset.courier}`, { method: 'POST' });
         toast(`Reserva #${btn.dataset.resStart} iniciada.`, 'success');
       });
-    } else if (btn.dataset.resEnd) {
-      const hubId = btn.parentElement.querySelector(`[data-end-hub-for="${btn.dataset.resEnd}"]`).value;
-      if (!hubId) return toast('Escolha o hub onde a e-bike é devolvida.', 'error');
-      runAction(async () => {
-        await api(`/reservations/${btn.dataset.resEnd}/end?endHubId=${hubId}`, { method: 'POST' });
-        toast(`Sessão #${btn.dataset.resEnd} terminada. Caução reembolsada.`, 'success');
-      });
     }
   });
 
@@ -879,14 +869,6 @@ function renderPayments() {
 }
 
 // ================= Edit dialogs =================
-// Options for choosing the hub where a session ends (only hubs with free space).
-function hubOptions() {
-  return '<option value="">Hub de devolução…</option>' + state.hubs
-    .filter(h => h.availableCapacity > 0)
-    .map(h => `<option value="${h.id}">${esc(h.name)} (${h.currentBikes}/${h.capacity})</option>`)
-    .join('');
-}
-
 function openBikeEdit(id) {
   const b = state.bikes.find(x => x.id === id);
   if (!b) return;

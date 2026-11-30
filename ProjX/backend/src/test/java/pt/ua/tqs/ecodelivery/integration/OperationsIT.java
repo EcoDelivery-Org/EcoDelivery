@@ -176,13 +176,14 @@ class OperationsIT {
         mockMvc.perform(get("/api/payments?courierId=" + courierId)).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].type", is("DEPOSIT"))).andExpect(jsonPath("$[0].status", is("SUCCEEDED")));
 
-        mockMvc.perform(post("/api/reservations/" + reservationId + "/end?endHubId=999"))
+        // US 11: the session ends when the dock reports the bike
+        send(post("/api/hubs/999/docked"), map("bikeId", bikeId, "batteryLevel", 70)).andExpect(status().isNotFound());
+        send(post("/api/hubs/" + hubId + "/docked"), map("bikeId", 999, "batteryLevel", 70))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(post("/api/reservations/999/end?endHubId=" + hubId)).andExpect(status().isNotFound());
-        mockMvc.perform(post("/api/reservations/" + reservationId + "/end?endHubId=" + hubId))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("COMPLETED")))
-                .andExpect(jsonPath("$.endHubId", is((int) hubId)));
-        mockMvc.perform(post("/api/reservations/" + reservationId + "/end?endHubId=" + hubId))
+        send(post("/api/hubs/" + hubId + "/docked"), map("bikeId", bikeId, "batteryLevel", 70))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id", is((int) reservationId)))
+                .andExpect(jsonPath("$.status", is("COMPLETED"))).andExpect(jsonPath("$.endHubId", is((int) hubId)));
+        send(post("/api/hubs/" + hubId + "/docked"), map("bikeId", bikeId, "batteryLevel", 70))
                 .andExpect(status().isConflict());
 
         mockMvc.perform(get("/api/bikes/" + bikeId)).andExpect(jsonPath("$.status", is("AVAILABLE")))

@@ -7,6 +7,8 @@ import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
 import pt.ua.tqs.ecodelivery.exception.DepositFailedException;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
@@ -43,7 +45,7 @@ public class SessionService {
     private final HubPort hubPort;
     private final Clock clock;
 
-    /** Kept for backwards compatibility; {@link #endSession} needs the hub repository of the other constructor. */
+    /** Kept for backwards compatibility; {@link #returnBike} needs the hub repository of the other constructor. */
     public SessionService(ReservationRepository reservationRepository, CourierRepository courierRepository,
                           BikeRepository bikeRepository, PolicyService policyService,
                           BillingService billingService, HubPort hubPort, Clock clock) {
@@ -206,36 +208,45 @@ public class SessionService {
         return start(reservation, bike, now, false);
     }
 
-    /** Ends a session at a hub: bike becomes AVAILABLE there, overtime is billed and the deposit refunded. */
+    /**
+     * US 11: a dock reports that a bike was returned to a hub (DEC-10), and the bike's session in
+     * use ends there.
+     *
+     * <p>All checks run first, so a rejected return changes nothing (PROP-10); then the session
+     * ends, the bike becomes AVAILABLE at the hub with the reported battery (DEC-15), the usage fee
+     * is charged (DEC-19) and the deposit refunded (DEC-18); the hub locks the bike only once all
+     * of this is committed (DEC-16, PROP-11).
+     */
     @Transactional
-    public Reservation endSession(Long reservationId, Long endHubId) {
-        Reservation reservation = reservationRepository.findById(reservationId)
-                .orElseThrow(() -> new ResourceNotFoundException("Reservation " + reservationId + " not found"));
-        if (reservation.getStatus() != ReservationStatus.IN_USE) {
-            throw new BusinessRuleException("Reservation " + reservationId + " is not in use (" + reservation.getStatus() + ")");
+    public Reservation returnBike(Long hubId, Long bikeId, int batteryLevel) {
+        if (batteryLevel < 0 || batteryLevel > 100) {
+            throw new IllegalArgumentException("Battery level must be between 0 and 100, was " + batteryLevel);
         }
-        Hub endHub = hubRepository.findById(endHubId)
-                .orElseThrow(() -> new ResourceNotFoundException("Hub " + endHubId + " not found"));
-        if (bikeRepository.countByCurrentHubId(endHubId) >= endHub.getCapacity()) {
-            throw new BusinessRuleException("Hub '" + endHub.getName() + "' is at maximum capacity (" + endHub.getCapacity() + ")");
-        }
+        Hub hub = hubRepository.findById(hubId)
+                .orElseThrow(() -> new ResourceNotFoundException("Hub " + hubId + " not found"));
+        Bike bike = bikeRepository.findById(bikeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
+        Reservation session = reservationRepository.findByBikeIdAndStatus(bikeId, ReservationStatus.IN_USE)
+                .stream().findFirst()
+                .orElseThrow(() -> new BusinessRuleException("Bike " + bikeId + " has no session in use"));
+        checkHubHasRoom(hub);
 
-        LocalDateTime now = LocalDateTime.now(clock);
-        reservation.setEndHub(endHub);
-        reservation.setActualEnd(now);
-        reservation.setStatus(ReservationStatus.COMPLETED);
-
-        Bike bike = reservation.getBike();
-        bike.setCurrentHub(endHub);
+        session.setEndHub(hub);
+        session.setActualEnd(LocalDateTime.now(clock));
+        session.setStatus(ReservationStatus.COMPLETED);
+        bike.setCurrentHub(hub);
         bike.setStatus(BikeStatus.AVAILABLE);
+        bike.setBatteryLevel(batteryLevel);
+        Reservation completed = reservationRepository.save(session);
         bikeRepository.save(bike);
-        Reservation saved = reservationRepository.save(reservation);
 
-        billingService.chargeOvertime(saved);
+        billingService.chargeUsage(completed);
         if (policyService.isDepositRequired()) {
-            billingService.refundDeposit(saved);
+            billingService.refundDeposit(completed);
         }
-        return saved;
+
+        afterCommit(() -> hubPort.lockBike(hub.getId(), bike.getId()));
+        return completed;
     }
 
     /**
@@ -310,6 +321,30 @@ public class SessionService {
     private void checkCourierIsEligible(Courier courier) {
         if (!policyService.isCourierEligible(courier)) {
             throw new BusinessRuleException("Courier " + courier.getId() + " is not eligible to use the fleet");
+        }
+    }
+
+    /**
+     * PROP-11: runs {@code action} once the current transaction has committed, so a rolled-back
+     * change never reaches the hub. Without a transaction (e.g. plain unit tests) it runs now.
+     */
+    private static void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    /** BR5/DEC-13: a bike can be returned only while the hub holds fewer bikes than its capacity. */
+    private void checkHubHasRoom(Hub hub) {
+        if (bikeRepository.countByCurrentHubId(hub.getId()) >= hub.getCapacity()) {
+            throw new BusinessRuleException("Hub '" + hub.getName() + "' is at maximum capacity (" + hub.getCapacity() + ")");
         }
     }
 
