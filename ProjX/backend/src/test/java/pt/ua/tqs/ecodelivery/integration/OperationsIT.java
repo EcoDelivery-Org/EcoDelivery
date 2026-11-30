@@ -217,7 +217,8 @@ class OperationsIT {
 
         send(post("/api/maintenance/tickets"), map("bikeId", bikeId, "description", " ")).andExpect(status().isBadRequest());
         send(post("/api/maintenance/tickets"), map("description", "x")).andExpect(status().isBadRequest());
-        send(post("/api/maintenance/tickets"), map("bikeId", 999, "description", "x")).andExpect(status().isNotFound());
+        send(post("/api/maintenance/tickets"), map("bikeId", 999, "description", "x", "priority", "HIGH"))
+                .andExpect(status().isNotFound());
 
         mockMvc.perform(get("/api/operator/fleet-status")).andExpect(jsonPath("$.openTickets", is(1)))
                 .andExpect(jsonPath("$.bikesByStatus.MAINTENANCE", is(1)));

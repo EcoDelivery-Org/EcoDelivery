@@ -211,9 +211,11 @@ class MaintenanceServiceTest {
         late.setSlaDeadline(NOW.minusHours(1));
         MaintenanceTicket onTime = new MaintenanceTicket();
         onTime.setSlaDeadline(NOW.plusHours(1));
-        when(ticketRepository.findByStatusNotOrderBySlaDeadlineAsc(TicketStatus.CLOSED)).thenReturn(List.of(late, onTime));
+        MaintenanceTicket withoutDeadline = new MaintenanceTicket();
+        when(ticketRepository.findByStatusNotOrderBySlaDeadlineAsc(TicketStatus.CLOSED))
+                .thenReturn(List.of(late, onTime, withoutDeadline));
 
         assertThat(service.findSlaBreaches()).containsExactly(late);
-        assertThat(service.findOpenTickets()).hasSize(2);
+        assertThat(service.findOpenTickets()).hasSize(3);
     }
 }

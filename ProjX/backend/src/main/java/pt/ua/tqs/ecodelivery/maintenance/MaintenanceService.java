@@ -96,6 +96,7 @@ public class MaintenanceService {
     }
 
     /** Closes a ticket: the bike becomes AVAILABLE again (US04, not implemented yet). */
+    @Transactional
     public MaintenanceTicket closeTicket(Long ticketId, String resolution) {
         if (resolution == null || resolution.isBlank()) {
             throw new IllegalArgumentException("Resolution must not be empty");
@@ -115,11 +116,6 @@ public class MaintenanceService {
             bikeService.changeStatus(bike.getId(), BikeStatus.AVAILABLE);
         }
         return saved;
-    }
-
-    public MaintenanceTicket getTicket(Long ticketId) {
-        return ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new ResourceNotFoundException("Ticket " + ticketId + " not found"));
     }
 
     public MaintenanceTicket getTicket(Long ticketId) {
@@ -153,7 +149,9 @@ public class MaintenanceService {
     /** Open tickets whose SLA deadline has passed. */
     public List<MaintenanceTicket> findSlaBreaches() {
         LocalDateTime now = LocalDateTime.now(clock);
-        return findOpenTickets().stream().filter(t -> t.getSlaDeadline().isBefore(now)).toList();
+        return findOpenTickets().stream()
+                .filter(t -> t.getSlaDeadline() != null && t.getSlaDeadline().isBefore(now))
+                .toList();
     }
 
     /** Default SLA window per priority: HIGH 4h, MEDIUM 24h, LOW 72h. */

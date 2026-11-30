@@ -54,12 +54,6 @@ public class MaintenanceController {
         return toResponse(maintenanceService.closeTicket(id, resolution));
     }
 
-    public static TicketResponse toResponse(MaintenanceTicket t) {
-        return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null, t.getDescription(),
-                t.getPriority(), t.getStatus(), t.getTechnician(), t.getOpenedAt(), t.getSlaDeadline(),
-                t.getClosedAt(), t.getResolution());
-    }
-
     /** Maps a ticket to its API representation; also used by the operator controller. */
     public static TicketResponse toResponse(MaintenanceTicket t) {
         return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null,

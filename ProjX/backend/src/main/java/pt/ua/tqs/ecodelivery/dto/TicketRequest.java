@@ -1,5 +1,7 @@
 package pt.ua.tqs.ecodelivery.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import pt.ua.tqs.ecodelivery.model.DefectCategory;
 import pt.ua.tqs.ecodelivery.model.TicketPriority;
 

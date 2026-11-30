@@ -10,6 +10,8 @@ import pt.ua.tqs.ecodelivery.model.TicketStatus;
 @Repository
 public interface MaintenanceTicketRepository extends JpaRepository<MaintenanceTicket, Long> {
 
+    boolean existsByBikeIdAndStatusNot(Long bikeId, TicketStatus status);
+
     List<MaintenanceTicket> findByStatusOrderByOpenedAtDesc(TicketStatus status);
 
     List<MaintenanceTicket> findByTechnicianOrderBySlaDeadlineAsc(String technician);
