@@ -257,6 +257,23 @@ class SessionServiceReturnTest {
                 () -> assertFalse(bike.isActive(), "the bike stays deactivated"));
     }
 
+    // ---------------------------------------------------------------- DEC-27: sent to maintenance during the session
+
+    @Test
+    @DisplayName("DEC-27/BR2: a bike sent to maintenance during its session is returned but stays in MAINTENANCE")
+    void bikeInMaintenanceIsReturnedButStaysInMaintenance() {
+        bike.setStatus(BikeStatus.MAINTENANCE);
+
+        Reservation completed = service().returnBike(RETURN_HUB_ID, BIKE_ID, REPORTED_BATTERY);
+
+        assertAll(
+                () -> assertEquals(ReservationStatus.COMPLETED, completed.getStatus(), "session status"),
+                () -> assertEquals(BikeStatus.MAINTENANCE, bike.getStatus(), "the bike must not become bookable"),
+                () -> assertSame(returnHub, bike.getCurrentHub(), "parked at the return hub, for the technician"),
+                () -> assertEquals(REPORTED_BATTERY, bike.getBatteryLevel(), "battery level"));
+        verify(hubPort).lockBike(RETURN_HUB_ID, BIKE_ID);
+    }
+
     // ---------------------------------------------------------------- DEC-25: reported battery level
 
     @ParameterizedTest(name = "battery {0} % is rejected")

@@ -213,7 +213,8 @@ public class SessionService {
      * use ends there.
      *
      * <p>All checks run first, so a rejected return changes nothing (PROP-10); then the session
-     * ends, the bike becomes AVAILABLE at the hub with the reported battery (DEC-15), the usage fee
+     * ends, the bike becomes AVAILABLE at the hub with the reported battery (DEC-15) unless it was
+     * sent to maintenance during the session (DEC-27), the usage fee
      * is charged (DEC-19) and the deposit refunded (DEC-18); the hub locks the bike only once all
      * of this is committed (DEC-16, PROP-11).
      */
@@ -235,7 +236,10 @@ public class SessionService {
         session.setActualEnd(LocalDateTime.now(clock));
         session.setStatus(ReservationStatus.COMPLETED);
         bike.setCurrentHub(hub);
-        bike.setStatus(BikeStatus.AVAILABLE);
+        // DEC-27: a bike sent to maintenance during its session stays there, so it cannot be booked
+        if (bike.getStatus() != BikeStatus.MAINTENANCE) {
+            bike.setStatus(BikeStatus.AVAILABLE);
+        }
         bike.setBatteryLevel(batteryLevel);
         Reservation completed = reservationRepository.save(session);
         bikeRepository.save(bike);
