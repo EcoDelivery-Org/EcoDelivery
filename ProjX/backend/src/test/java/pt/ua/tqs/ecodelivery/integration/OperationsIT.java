@@ -225,7 +225,9 @@ class OperationsIT {
         mockMvc.perform(get("/api/operator/tickets/open")).andExpect(jsonPath("$", hasSize(1)));
         mockMvc.perform(get("/api/maintenance/tickets?status=OPEN")).andExpect(jsonPath("$", hasSize(1)));
         mockMvc.perform(get("/api/maintenance/tickets")).andExpect(jsonPath("$", hasSize(1)));
-        mockMvc.perform(get("/api/maintenance/tickets/sla-breaches")).andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(get("/api/maintenance/tickets/sla-breaches"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
         mockMvc.perform(get("/api/maintenance/tickets/" + ticketId)).andExpect(jsonPath("$.bikeId", is((int) bikeId)));
         mockMvc.perform(get("/api/maintenance/tickets/999")).andExpect(status().isNotFound());
 

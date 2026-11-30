@@ -95,6 +95,18 @@ class MaintenanceControllerTest {
     }
 
     @Test
+    void slaBreachesEndpointReturnsTicketResponses() throws Exception {
+        when(maintenanceService.findSlaBreaches()).thenReturn(List.of(ticket(TicketStatus.OPEN, null)));
+
+        mockMvc.perform(get("/api/maintenance/tickets/sla-breaches"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].bikeId", is(1)))
+                .andExpect(jsonPath("$[0].defectCategory", is("BATTERY")))
+                .andExpect(jsonPath("$[0].status", is("OPEN")));
+    }
+
+    @Test
     void assignEndpointReturnsAssignedTicket() throws Exception {
         when(maintenanceService.assignTechnician(3L, "daniel")).thenReturn(ticket(TicketStatus.ASSIGNED, "daniel"));
 

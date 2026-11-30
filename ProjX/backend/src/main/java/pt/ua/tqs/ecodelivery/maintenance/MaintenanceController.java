@@ -34,12 +34,25 @@ public class MaintenanceController {
         return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(maintenanceService.openTicket(request)));
     }
 
+    /** GET /api/maintenance/tickets/sla-breaches - open tickets past their SLA deadline. */
+    @GetMapping("/sla-breaches")
+    public List<TicketResponse> getSlaBreaches() {
+        return maintenanceService.findSlaBreaches().stream()
+                .map(MaintenanceController::toResponse).toList();
+    }
+
     /** GET /api/maintenance/tickets?status=&technician= - the technician dashboard feed when filtered (US03) */
     @GetMapping
     public List<TicketResponse> getTickets(@RequestParam(required = false) TicketStatus status,
                                            @RequestParam(required = false) String technician) {
         return maintenanceService.findTickets(status, technician).stream()
                 .map(MaintenanceController::toResponse).toList();
+    }
+
+    /** GET /api/maintenance/tickets/{id} - ticket details. */
+    @GetMapping("/{id}")
+    public TicketResponse getTicket(@PathVariable Long id) {
+        return toResponse(maintenanceService.getTicket(id));
     }
 
     /** PATCH /api/maintenance/tickets/{id}/assign?technician= (US03) */
