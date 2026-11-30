@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.returnsFirstArg;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
@@ -29,6 +33,8 @@ import pt.ua.tqs.ecodelivery.model.PaymentStatus;
 import pt.ua.tqs.ecodelivery.model.PaymentType;
 import pt.ua.tqs.ecodelivery.model.Reservation;
 import pt.ua.tqs.ecodelivery.policy.PolicyService;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort;
+import pt.ua.tqs.ecodelivery.port.PaymentResult;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -40,6 +46,9 @@ class BillingServiceTest {
     @Mock
     private PaymentRepository paymentRepository;
 
+    @Mock
+    private PaymentGatewayPort gateway;
+
     private BillingService billing;
 
     @BeforeEach
@@ -47,43 +56,108 @@ class BillingServiceTest {
         PolicyService policy = new PolicyService(20, Duration.ofHours(6), new BigDecimal("10.00"),
                 new BigDecimal("0.10"), 1, Duration.ofMinutes(15));
         Clock clock = Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
-        billing = new BillingService(paymentRepository, policy, clock);
+        billing = new BillingService(paymentRepository, policy, gateway, clock);
         when(paymentRepository.save(any(Payment.class))).then(returnsFirstArg());
+        when(gateway.charge(anyString(), any(BigDecimal.class), anyString()))
+                .thenReturn(PaymentResult.approved("GW-1"));
+        when(gateway.refund(anyString(), any(BigDecimal.class))).thenReturn(PaymentResult.approved("GW-2"));
     }
 
     private Reservation reservation(LocalDateTime plannedEnd, LocalDateTime actualEnd) {
         Reservation r = new Reservation();
         ReflectionTestUtils.setField(r, "id", 5L);
-        r.setCourier(new Courier());
+        Courier courier = new Courier();
+        ReflectionTestUtils.setField(courier, "id", 9L);
+        r.setCourier(courier);
         r.setPlannedEnd(plannedEnd);
         r.setActualEnd(actualEnd);
         return r;
     }
 
+    // ----------------- US15: Security Deposit Processing (BR8) -----------------
+
     @Test
-    @DisplayName("The deposit is charged at the configured amount and recorded as succeeded")
-    void chargeDeposit() {
+    @DisplayName("BR8: the deposit is charged through the payment gateway at the configured amount (US15)")
+    void chargeDepositThroughGateway() {
+        billing.chargeDeposit(reservation(NOW, null));
+
+        verify(gateway).charge(eq("courier-9"), eq(new BigDecimal("10.00")), anyString());
+    }
+
+    @Test
+    @DisplayName("BR8: an approved deposit is recorded as SUCCEEDED with the gateway reference (US15)")
+    void approvedDepositIsRecorded() {
         Payment p = billing.chargeDeposit(reservation(NOW, null));
 
         assertThat(p.getType()).isEqualTo(PaymentType.DEPOSIT);
         assertThat(p.getAmount()).isEqualByComparingTo("10.00");
         assertThat(p.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-        assertThat(p.getGatewayReference()).startsWith("SIM-");
+        assertThat(p.getGatewayReference()).isEqualTo("GW-1");
+        assertThat(p.getFailureReason()).isNull();
         assertThat(p.getCreatedAt()).isEqualTo(NOW);
+        verify(paymentRepository).save(p);
     }
 
     @Test
-    @DisplayName("Refund repeats the amount of the deposit that was charged")
+    @DisplayName("BR8: a declined deposit is recorded as FAILED with the reason, and not thrown (US15)")
+    void declinedDepositIsRecorded() {
+        when(gateway.charge(anyString(), any(BigDecimal.class), anyString()))
+                .thenReturn(PaymentResult.declined("Insufficient funds"));
+
+        Payment p = billing.chargeDeposit(reservation(NOW, null));
+
+        assertThat(p.getType()).isEqualTo(PaymentType.DEPOSIT);
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(p.getFailureReason()).isEqualTo("Insufficient funds");
+        assertThat(p.getGatewayReference()).isNull();
+        verify(paymentRepository).save(p);
+    }
+
+    @Test
+    @DisplayName("BR8: when the gateway cannot be reached the deposit is recorded as FAILED (US15)")
+    void gatewayErrorIsRecordedAsFailed() {
+        when(gateway.charge(anyString(), any(BigDecimal.class), anyString()))
+                .thenThrow(new IllegalStateException("connection refused"));
+
+        Payment p = billing.chargeDeposit(reservation(NOW, null));
+
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(p.getFailureReason()).contains("connection refused");
+        verify(paymentRepository).save(p);
+    }
+
+    @Test
+    @DisplayName("Refund goes through the gateway for the charged deposit and repeats its amount (US15)")
     void refundDeposit() {
         Payment deposit = new Payment();
         deposit.setAmount(new BigDecimal("10.00"));
+        deposit.setGatewayReference("GW-1");
         when(paymentRepository.findByReservationIdAndTypeAndStatus(5L, PaymentType.DEPOSIT, PaymentStatus.SUCCEEDED))
                 .thenReturn(List.of(deposit));
 
         Payment refund = billing.refundDeposit(reservation(NOW, null));
 
+        verify(gateway).refund("GW-1", new BigDecimal("10.00"));
         assertThat(refund.getType()).isEqualTo(PaymentType.REFUND);
         assertThat(refund.getAmount()).isEqualByComparingTo("10.00");
+        assertThat(refund.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(refund.getGatewayReference()).isEqualTo("GW-2");
+    }
+
+    @Test
+    @DisplayName("A refund the gateway declines is recorded as FAILED, so it can be retried (US15)")
+    void declinedRefundIsRecorded() {
+        Payment deposit = new Payment();
+        deposit.setAmount(new BigDecimal("10.00"));
+        deposit.setGatewayReference("GW-1");
+        when(paymentRepository.findByReservationIdAndTypeAndStatus(5L, PaymentType.DEPOSIT, PaymentStatus.SUCCEEDED))
+                .thenReturn(List.of(deposit));
+        when(gateway.refund(anyString(), any(BigDecimal.class))).thenReturn(PaymentResult.declined("Expired"));
+
+        Payment refund = billing.refundDeposit(reservation(NOW, null));
+
+        assertThat(refund.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(refund.getFailureReason()).isEqualTo("Expired");
     }
 
     @Test
@@ -93,6 +167,7 @@ class BillingServiceTest {
                 .thenReturn(List.of());
 
         assertThat(billing.refundDeposit(reservation(NOW, null))).isNull();
+        verify(gateway, never()).refund(anyString(), any(BigDecimal.class));
     }
 
     @Test

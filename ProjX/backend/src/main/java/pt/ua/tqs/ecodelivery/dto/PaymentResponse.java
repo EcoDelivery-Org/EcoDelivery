@@ -13,5 +13,6 @@ public record PaymentResponse(
         PaymentType type,
         BigDecimal amount,
         PaymentStatus status,
+        String failureReason,
         LocalDateTime createdAt) {
 }
