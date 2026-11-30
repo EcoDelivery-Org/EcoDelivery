@@ -318,6 +318,9 @@ public class SessionService {
         if (!bike.isActive() || bike.getStatus() == BikeStatus.MAINTENANCE || bike.getStatus() == BikeStatus.RETIRED) {
             throw new BusinessRuleException("Bike " + bike.getId() + " is out of service");
         }
+        if (bike.isFault()) {
+            throw new BusinessRuleException("Bike " + bike.getId() + " has a reported hardware fault");
+        }
         if (!policyService.isBatterySufficient(bike.getBatteryLevel())) {
             throw new BusinessRuleException("Bike " + bike.getId() + " has " + bike.getBatteryLevel()
                     + " % battery; the minimum is " + policyService.getMinBatteryLevel() + " %");

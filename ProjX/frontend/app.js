@@ -5,12 +5,15 @@ const API_BASE = window.location.protocol === 'file:'
 
 const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
+const TELEMETRY_REFRESH_MS = 10000;
 
 const state = {
-  hubs: [], bikes: [], logs: [], reservations: [],
+  hubs: [], bikes: [], bookableBikes: [], logs: [], reservations: [],
   tickets: [], couriers: [], companies: [], payments: [], fleet: null
 };
 let refreshTimer = null;
+let telemetryTimer = null;
+let telemetryLoading = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -73,12 +76,15 @@ function logout() {
   sessionStorage.removeItem(SESSION_KEY);
   clearInterval(refreshTimer);
   refreshTimer = null;
+  clearInterval(telemetryTimer);
+  telemetryTimer = null;
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
 }
 
 let appInitialised = false;
 function enterApp(email) {
+  clearInterval(refreshTimer);
   $('userEmail').textContent = email;
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
@@ -115,6 +121,12 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
+  clearInterval(telemetryTimer);
+  telemetryTimer = null;
+  if (name === 'overview' && !$('appView').classList.contains('hidden')) {
+    loadTelemetryAlerts();
+    telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
+  }
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
   if (name === 'hubs' && map.instance) {
@@ -139,7 +151,7 @@ async function api(path, options = {}) {
 async function refreshAll() {
   // Couriers first: the reservation and payment lists depend on the selected courier.
   await Promise.all([loadCouriers(), loadCompanies()]);
-  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(),
+  await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(),
                      loadTickets(), loadFleet(), loadPayments()]);
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes and couriers
@@ -301,6 +313,14 @@ function loadBikes() {
   return safeLoad(async () => { state.bikes = await api('/bikes'); }, 'e-bikes');
 }
 
+function loadBookableBikes() {
+  return api('/bikes?status=AVAILABLE').then(bikes => { state.bookableBikes = bikes; })
+    .catch(err => {
+      console.error('Erro a carregar e-bikes disponíveis:', err);
+      state.bookableBikes = [];
+    });
+}
+
 function renderBikes() {
   const tbody = $('bikesTableBody');
   const filter = $('bikeStatusFilter').value;
@@ -342,7 +362,7 @@ function renderBikes() {
 function renderReservationBikeSelect() {
   const select = $('reservationBikeId');
   const current = select.value;
-  const available = state.bikes.filter(b => b.status === 'AVAILABLE' && b.active);
+  const available = state.bookableBikes;
   select.innerHTML = '<option value="">Selecione…</option>' + available.map(b =>
     `<option value="${b.id}">${esc(b.serialNumber)} · ${b.batteryLevel}% · ${esc(hubName(b.hubId))}</option>`
   ).join('');
@@ -417,6 +437,38 @@ function renderLogs() {
 }
 
 // ================= Stats =================
+async function loadTelemetryAlerts() {
+  if (telemetryLoading || !$('view-overview').classList.contains('active')
+      || $('appView').classList.contains('hidden')) return;
+  telemetryLoading = true;
+  const tbody = $('telemetryAlertsBody');
+  try {
+    const alerts = await api('/operator/telemetry/alerts');
+    if (!$('view-overview').classList.contains('active') || $('appView').classList.contains('hidden')) return;
+    if (!alerts.length) return setEmpty(tbody, 7, 'No active telemetry alerts.');
+    tbody.innerHTML = alerts.map(a => {
+      const fault = a.type === 'HARDWARE_FAULT';
+      const label = fault ? 'Falha de hardware' : 'Bateria baixa';
+      const badge = fault ? 'badge-danger' : 'badge-warning';
+      return `<tr>
+        <td><strong>${esc(a.serialNumber || `E-Bike #${a.bikeId}`)}</strong><div class="sub">#${a.bikeId}</div></td>
+        <td><span class="badge ${badge}">${label}</span></td>
+        <td>${esc(a.message)}</td>
+        <td>${a.batteryLevel == null ? '—' : `${a.batteryLevel}%`}</td>
+        <td>${esc(a.hubName || (a.hubId ? `Hub #${a.hubId}` : '—'))}</td>
+        <td>${fmtDateTime(a.timestamp)}</td>
+        <td class="actions">${fault ? `<button class="btn btn-sm" data-alert-ticket="${a.bikeId}">Abrir ticket</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+  } catch (err) {
+    if (!$('view-overview').classList.contains('active') || $('appView').classList.contains('hidden')) return;
+    console.error('Erro a carregar alertas de telemetria:', err);
+    setEmpty(tbody, 7, 'Não foi possível atualizar os alertas de telemetria.');
+  } finally {
+    telemetryLoading = false;
+  }
+}
+
 function renderStats() {
   // Prefer the server-side fleet overview; fall back to counting the loaded bikes.
   const server = state.fleet?.bikesByStatus;
@@ -424,7 +476,7 @@ function renderStats() {
   $('statOpenTickets').textContent = state.fleet?.openTickets ?? state.tickets.filter(t => t.status !== 'CLOSED').length;
   $('statHubCount').textContent = state.hubs.length;
   $('statBikeCount').textContent = state.bikes.length;
-  $('statAvailableBikes').textContent = count('AVAILABLE');
+  $('statAvailableBikes').textContent = state.bookableBikes.length;
   $('statReservedBikes').textContent = count('RESERVED');
   $('statMaintenanceBikes').textContent = count('MAINTENANCE');
 }
@@ -617,6 +669,18 @@ async function runAction(fn) {
 
 // ================= Table actions (event delegation) =================
 function setupTableActions() {
+  $('telemetryAlertsBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-alert-ticket]');
+    if (!btn) return;
+    renderTickets();
+    if (![...$('ticketBikeId').options].some(o => o.value === btn.dataset.alertTicket)) {
+      toast('Esta e-bike não está disponível para abrir um ticket.', 'error');
+      return;
+    }
+    $('ticketBikeId').value = btn.dataset.alertTicket;
+    showView('maintenance');
+    $('ticketDescription').focus();
+  });
   $('hubsTableBody').addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (btn?.dataset.hubEdit) return openHubEdit(Number(btn.dataset.hubEdit));

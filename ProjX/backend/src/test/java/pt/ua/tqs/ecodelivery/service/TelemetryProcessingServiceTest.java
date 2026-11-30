@@ -5,6 +5,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
@@ -99,5 +101,19 @@ class TelemetryProcessingServiceTest {
         assertThat(bike.isLocked()).isTrue();
         assertThat(bike.isFault()).isFalse();
         verify(bikes, never()).save(bike);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = BikeStatus.class, names = {"MAINTENANCE", "RETIRED"})
+    void clearingFaultDoesNotReactivateRestrictedBike(BikeStatus status) {
+        bike.setStatus(status);
+        bike.setActive(false);
+        bike.setFault(true);
+        bike.setLastTelemetryTimestamp(TIME);
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        service.ingest(reading(80, null, true, false, TIME.plusSeconds(1)));
+        assertThat(bike.isFault()).isFalse();
+        assertThat(bike.getStatus()).isEqualTo(status);
+        assertThat(bike.isActive()).isFalse();
     }
 }

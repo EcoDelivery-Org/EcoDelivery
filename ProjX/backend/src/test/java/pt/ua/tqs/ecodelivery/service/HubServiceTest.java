@@ -230,6 +230,17 @@ class HubServiceTest {
     }
 
     @Test
+    void reportedFaultIsExcludedFromHubDiscovery() {
+        Bike bike = new Bike("EB-FAULT", "Cargo", 40, 90, BikeStatus.AVAILABLE, true, sampleHub);
+        bike.setFault(true);
+        when(hubRepository.findById(1L)).thenReturn(Optional.of(sampleHub));
+        when(policyService.getMinBatteryLevel()).thenReturn(20);
+        when(bikeRepository.findByCurrentHubIdAndStatusAndActiveTrue(1L, BikeStatus.AVAILABLE))
+                .thenReturn(List.of(bike));
+        assertThat(hubService.getAvailableBikes(1L)).isEmpty();
+    }
+
+    @Test
     @DisplayName("getAvailableBikes: minimum battery comes from the usage policy, not a fixed value (US08, BR1)")
     void getAvailableBikes_usesConfiguredMinimumBattery_BR1() {
         when(hubRepository.findById(1L)).thenReturn(Optional.of(sampleHub));
