@@ -48,6 +48,25 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     List<Reservation> findExpiredReservations(@Param("now") LocalDateTime now,
                                               @Param("startCutoff") LocalDateTime startCutoff);
 
+    /** The courier's reservations in the given state (e.g. his session in use). */
+    List<Reservation> findByCourierIdAndStatus(Long courierId, ReservationStatus status);
+
+    /**
+     * US 12 (DEC-28, DEC-34, DEC-42): the courier's trips, i.e. completed sessions, that started in
+     * {@code [from, to)}, newest first.
+     */
+    @Query("""
+            select r from Reservation r
+            where r.courier.id = :courierId
+              and r.status = pt.ua.tqs.ecodelivery.model.ReservationStatus.COMPLETED
+              and r.actualStart >= :from
+              and r.actualStart < :to
+            order by r.actualStart desc
+            """)
+    List<Reservation> findTrips(@Param("courierId") Long courierId,
+                                @Param("from") LocalDateTime from,
+                                @Param("to") LocalDateTime to);
+
     /** Finds all reservations belonging to a courier, ordered from newest to oldest. */
     List<Reservation> findByCourierIdOrderByPlannedStartDesc(Long courierId);
 }

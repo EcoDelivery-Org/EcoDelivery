@@ -8,7 +8,7 @@ const REFRESH_MS = 15000;
 
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
-  tickets: [], couriers: [], companies: [], payments: [], fleet: null
+  tickets: [], couriers: [], companies: [], history: null, fleet: null
 };
 let refreshTimer = null;
 
@@ -42,7 +42,7 @@ const TICKET_PRIORITY = {
   HIGH:   { label: 'Alta',  cls: 'badge-danger' }
 };
 
-const PAYMENT_TYPE = { DEPOSIT: 'Caução', OVERTIME: 'Horas extra', REFUND: 'Reembolso' };
+const PAYMENT_TYPE = { DEPOSIT: 'Caução', OVERTIME: 'Penalização', REFUND: 'Reembolso', USAGE: 'Taxa de utilização' };
 
 const PAYMENT_STATUS = {
   PENDING:   { label: 'Pendente', cls: 'badge-warning' },
@@ -506,9 +506,31 @@ function setupForms() {
     toast(`Estafeta "${c.name}" criado.`, 'success');
   });
 
-  $('paymentCourierId').addEventListener('change', async () => {
-    await loadPayments();
-    renderPayments();
+  $('paymentCourierId').addEventListener('change', reloadHistory);
+  $('historyFilterForm').addEventListener('submit', (e) => { e.preventDefault(); reloadHistory(); });
+  $('historyToday').addEventListener('click', () => {
+    const today = localDate(new Date());
+    $('historyFrom').value = today;
+    $('historyTo').value = today;
+    reloadHistory();
+  });
+  $('historyClear').addEventListener('click', () => {
+    $('historyFrom').value = '';
+    $('historyTo').value = '';
+    reloadHistory();
+  });
+  document.querySelectorAll('[data-export]').forEach(btn => btn.addEventListener('click', () => {
+    const courierId = $('paymentCourierId').value;
+    if (!courierId) return toast('Escolha um estafeta.', 'error');
+    window.location.href = `${API_BASE}/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`;
+  }));
+  // A trip row expands to show each of its charges (DEC-29)
+  $('paymentsTableBody').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-trip]');
+    if (!row) return;
+    const details = document.querySelector(`[data-trip-details="${row.dataset.trip}"]`);
+    details.hidden = !details.hidden;
+    row.classList.toggle('expanded', !details.hidden);
   });
 
   handleForm('bikeEditForm', async () => {
@@ -839,33 +861,88 @@ function renderTickets() {
   }).join('');
 }
 
-// ================= Payments =================
+// ================= History (US 12) =================
+// Trips (completed sessions) with their itemized charges, the session in use and the owed amount.
 async function loadPayments() {
   const courierId = $('paymentCourierId').value;
-  if (!courierId) { state.payments = []; return; }
+  if (!courierId) { state.history = null; return; }
   try {
-    state.payments = await api(`/payments?courierId=${encodeURIComponent(courierId)}`);
-  } catch {
-    state.payments = [];
+    state.history = await api(`/couriers/${encodeURIComponent(courierId)}/history?${historyQuery()}`);
+  } catch (e) {
+    state.history = null;
+    toast(e.message, 'error');
   }
+}
+
+async function reloadHistory() {
+  await loadPayments();
+  renderPayments();
+}
+
+// Query string for the chosen range (DEC-34); without dates the backend uses the last 6 months.
+function historyQuery(extra = {}) {
+  const params = new URLSearchParams(extra);
+  if ($('historyFrom').value) params.set('from', $('historyFrom').value);
+  if ($('historyTo').value) params.set('to', $('historyTo').value);
+  return params.toString();
 }
 
 function renderPayments() {
   const tbody = $('paymentsTableBody');
-  if (!state.payments.length) return setEmpty(tbody, 6, 'Sem pagamentos para este estafeta.');
-  tbody.innerHTML = state.payments.map(p => {
+  const h = state.history;
+  renderHistorySummary(h);
+  if (!h || !h.trips.length) return setEmpty(tbody, 10, 'Sem viagens neste período.');
+  tbody.innerHTML = h.trips.map(t => `
+      <tr class="trip-row" data-trip="${t.id}">
+        <td>#${t.id}</td>
+        <td>${fmtDateTime(t.start)}</td>
+        <td>${fmtDateTime(t.end)}</td>
+        <td>${esc(t.duration)}</td>
+        <td>#${t.startHubId}</td>
+        <td>#${t.endHubId}</td>
+        <td>${esc(t.bikeSerialNumber)}</td>
+        <td>${fmtMoney(t.usageFee)}</td>
+        <td>${t.penalty == null ? '—' : fmtMoney(t.penalty)}</td>
+        <td><strong>${fmtMoney(t.total)}</strong></td>
+      </tr>
+      <tr class="trip-details" data-trip-details="${t.id}" hidden>
+        <td colspan="10">${renderCharges(t.charges)}</td>
+      </tr>`).join('');
+}
+
+function renderHistorySummary(h) {
+  const box = $('historySummary');
+  if (!h) { box.innerHTML = ''; return; }
+  const owed = `<span class="${h.owedLimitReached ? 'overdue' : ''}">Em dívida: ${fmtMoney(h.owedAmount)}</span>`
+    + (h.owedLimitReached ? ' <span class="badge badge-danger">Limite atingido: pague antes de voltar a usar uma e-bike</span>' : '');
+  const current = h.currentSession
+    ? `Sessão em curso: #${h.currentSession.id}, e-bike #${h.currentSession.bikeId}, desde ${fmtDateTime(h.currentSession.actualStart)}`
+    : 'Sem sessão em curso.';
+  box.innerHTML = `<div>${owed}</div><div class="sub">${current}</div>`
+    + `<div class="sub">Período: ${h.from} a ${h.to} · ${h.trips.length} viagem(ns)</div>`;
+}
+
+function renderCharges(charges) {
+  if (!charges.length) return '<span class="sub">Sem cobranças.</span>';
+  return `<table class="table charges"><tbody>${charges.map(p => {
     const st = PAYMENT_STATUS[p.status] || { label: p.status, cls: '' };
     const sign = p.type === 'REFUND' ? '+' : '−';
-    return `
-      <tr>
-        <td>#${p.id}</td>
-        <td class="sub">${fmtDateTime(p.createdAt)}</td>
-        <td>${p.reservationId ? `#${p.reservationId}` : '—'}</td>
+    return `<tr>
         <td>${PAYMENT_TYPE[p.type] || esc(p.type)}</td>
-        <td>${sign} ${Number(p.amount).toFixed(2)} €</td>
+        <td class="sub">${fmtDateTime(p.createdAt)}</td>
+        <td>${sign} ${fmtMoney(p.amount)}</td>
         <td><span class="badge ${st.cls}">${st.label}</span></td>
       </tr>`;
-  }).join('');
+  }).join('')}</tbody></table>`;
+}
+
+function fmtMoney(amount) {
+  return `${Number(amount).toFixed(2)} €`;
+}
+
+// yyyy-mm-dd in the browser's local time (the platform's time, DEC-36)
+function localDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // ================= Edit dialogs =================

@@ -21,4 +21,5 @@ ecodelivery:
     max-active-reservations-per-courier: 1
     start-window: PT15M
     hold-duration: PT15M
+    max-owed-amount: 10.00
     hold-expiration-interval: 10000

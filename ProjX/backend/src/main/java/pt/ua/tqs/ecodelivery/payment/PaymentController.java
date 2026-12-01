@@ -33,9 +33,6 @@ public class PaymentController {
     }
 
     private PaymentResponse toResponse(Payment p) {
-        return new PaymentResponse(p.getId(),
-                p.getReservation() != null ? p.getReservation().getId() : null,
-                p.getCourier() != null ? p.getCourier().getId() : null,
-                p.getType(), p.getAmount(), p.getStatus(), p.getCreatedAt());
+        return PaymentResponse.from(p);
     }
 }

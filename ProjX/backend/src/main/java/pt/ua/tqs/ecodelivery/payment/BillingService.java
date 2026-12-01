@@ -98,6 +98,14 @@ public class BillingService {
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
+    /** DEC-33: what the courier owes, i.e. the sum of his charges whose payment failed (refunds excluded). */
+    public BigDecimal getOwedAmount(Long courierId) {
+        return paymentRepository.findByCourierIdAndStatus(courierId, PaymentStatus.FAILED).stream()
+                .filter(p -> p.getType() != PaymentType.REFUND)
+                .map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
+    }
+
     public Payment getPayment(Long paymentId) {
         return paymentRepository.findById(paymentId)
                 .orElseThrow(() -> new ResourceNotFoundException("Payment " + paymentId + " not found"));

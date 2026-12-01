@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.reservation;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -89,6 +90,7 @@ public class SessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
 
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
         long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
         if (!policyService.canCourierReserve(courierId, active)) {
             throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
@@ -147,6 +149,7 @@ public class SessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
 
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
         long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
         if (!policyService.canCourierReserve(courierId, active)) {
             throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
@@ -198,6 +201,7 @@ public class SessionService {
             throw new BusinessRuleException("Reservation " + reservationId + " can only be started around " + reservation.getPlannedStart());
         }
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
 
         Bike bike = reservation.getBike();
         checkBikeCanBeUsed(bike);
@@ -352,7 +356,16 @@ public class SessionService {
         }
     }
 
-    /** BR2, BR1 and PROP-2: the bike must be in service, charged enough and parked at a hub. */
+    /** DEC-33: a courier who owes the limit or more must pay before using the fleet again. */
+    private void checkCourierOwesLessThanTheLimit(Long courierId) {
+        BigDecimal owed = billingService.getOwedAmount(courierId);
+        if (!policyService.isOwedAmountAllowed(owed)) {
+            throw new BusinessRuleException("Courier " + courierId + " owes " + owed
+                    + " €; the amount owed must be paid before using a bike");
+        }
+    }
+
+        /** BR2, BR1 and PROP-2: the bike must be in service, charged enough and parked at a hub. */
     private void checkBikeCanBeUsed(Bike bike) {
         if (!bike.isActive() || bike.getStatus() == BikeStatus.MAINTENANCE || bike.getStatus() == BikeStatus.RETIRED) {
             throw new BusinessRuleException("Bike " + bike.getId() + " is out of service");
