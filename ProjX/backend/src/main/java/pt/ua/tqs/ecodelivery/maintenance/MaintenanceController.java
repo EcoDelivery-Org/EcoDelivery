@@ -12,6 +12,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import pt.ua.tqs.ecodelivery.dto.TicketCompletionRequest;
+import pt.ua.tqs.ecodelivery.dto.TicketCompletionResponse;
 import pt.ua.tqs.ecodelivery.dto.TicketRequest;
 import pt.ua.tqs.ecodelivery.dto.TicketResponse;
 import pt.ua.tqs.ecodelivery.model.MaintenanceTicket;
@@ -61,7 +63,22 @@ public class MaintenanceController {
         return toResponse(maintenanceService.assignTechnician(id, technician));
     }
 
-    /** POST /api/maintenance/tickets/{id}/close?resolution= (US04, not implemented yet) */
+    /** PATCH /api/maintenance/tickets/{id}/start?technician= - technician starts the intervention (US04) */
+    @PatchMapping("/{id}/start")
+    public TicketResponse startWork(@PathVariable Long id, @RequestParam String technician) {
+        return toResponse(maintenanceService.startWork(id, technician));
+    }
+
+    /** POST /api/maintenance/tickets/{id}/complete - technician records the work and completes the ticket (US04) */
+    @PostMapping("/{id}/complete")
+    public TicketCompletionResponse completeTicket(@PathVariable Long id,
+                                                   @Valid @RequestBody TicketCompletionRequest request) {
+        TicketCompletion result = maintenanceService.completeTicket(id, request);
+        return new TicketCompletionResponse(toResponse(result.ticket()), result.bike().getStatus(),
+                result.returnedToService(), result.blockers());
+    }
+
+    /** POST /api/maintenance/tickets/{id}/close?resolution= - operator shortcut to close a ticket */
     @PostMapping("/{id}/close")
     public TicketResponse closeTicket(@PathVariable Long id, @RequestParam String resolution) {
         return toResponse(maintenanceService.closeTicket(id, resolution));
@@ -71,6 +88,7 @@ public class MaintenanceController {
     public static TicketResponse toResponse(MaintenanceTicket t) {
         return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null,
                 t.getDescription(), t.getDefectCategory(), t.getPriority(), t.getStatus(), t.getTechnician(),
-                t.getOpenedAt(), t.getSlaDeadline(), t.getClosedAt(), t.getResolution());
+                t.getOpenedAt(), t.getSlaDeadline(), t.getClosedAt(), t.getResolution(),
+                t.getStartedAt(), t.getPartsReplaced());
     }
 }

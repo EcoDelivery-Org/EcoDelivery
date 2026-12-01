@@ -204,6 +204,61 @@ class OperationsIT {
     }
 
     @Test
+    @DisplayName("US04: technician starts and completes a ticket; bike returns to service when BR6 is met")
+    void technicianExecutesTicket() throws Exception {
+        long hubId = createHub("Workshop US04", 2);
+        long bikeId = createBike("EB-US04", hubId);
+        long ticketId = idOf(send(post("/api/maintenance/tickets"),
+                map("bikeId", bikeId, "description", "Battery", "priority", "HIGH", "technician", "Daniel"))
+                .andExpect(status().isCreated()));
+
+        mockMvc.perform(patch("/api/maintenance/tickets/" + ticketId + "/start?technician=Rui"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(patch("/api/maintenance/tickets/" + ticketId + "/start?technician=Daniel"))
+                .andExpect(jsonPath("$.status", is("IN_PROGRESS"))).andExpect(jsonPath("$.startedAt").isNotEmpty());
+        mockMvc.perform(get("/api/maintenance/tickets?technician=Daniel&status=IN_PROGRESS"))
+                .andExpect(jsonPath("$", hasSize(1)));
+
+        send(post("/api/maintenance/tickets/" + ticketId + "/complete"),
+                map("technician", "Daniel", "resolution", " ")).andExpect(status().isBadRequest());
+        send(post("/api/maintenance/tickets/" + ticketId + "/complete"),
+                map("technician", "Rui", "resolution", "Fixed")).andExpect(status().isConflict());
+
+        send(post("/api/maintenance/tickets/" + ticketId + "/complete"),
+                map("technician", "Daniel", "resolution", "Swapped battery", "partsReplaced", "battery pack",
+                        "batteryLevel", 100, "faultResolved", true))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticket.status", is("CLOSED")))
+                .andExpect(jsonPath("$.ticket.partsReplaced", is("battery pack")))
+                .andExpect(jsonPath("$.bikeStatus", is("AVAILABLE")))
+                .andExpect(jsonPath("$.returnedToService", is(true)))
+                .andExpect(jsonPath("$.blockers", hasSize(0)));
+        mockMvc.perform(get("/api/bikes/" + bikeId)).andExpect(jsonPath("$.status", is("AVAILABLE")));
+
+        send(post("/api/maintenance/tickets/" + ticketId + "/complete"),
+                map("technician", "Daniel", "resolution", "Again")).andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("US04/BR6: a low battery keeps the bike in maintenance and is reported as a blocker")
+    void lowBatteryKeepsBikeInMaintenance() throws Exception {
+        long hubId = createHub("Workshop BR6", 2);
+        long bikeId = createBike("EB-BR6", hubId);
+        long ticketId = idOf(send(post("/api/maintenance/tickets"),
+                map("bikeId", bikeId, "description", "Brake", "priority", "LOW", "technician", "Daniel"))
+                .andExpect(status().isCreated()));
+
+        send(post("/api/maintenance/tickets/" + ticketId + "/complete"),
+                map("technician", "Daniel", "resolution", "Brake adjusted", "batteryLevel", 19))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticket.status", is("CLOSED")))
+                .andExpect(jsonPath("$.bikeStatus", is("MAINTENANCE")))
+                .andExpect(jsonPath("$.returnedToService", is(false)))
+                .andExpect(jsonPath("$.blockers", hasSize(1)));
+        mockMvc.perform(get("/api/bikes/" + bikeId)).andExpect(jsonPath("$.status", is("MAINTENANCE")));
+    }
+
+    @Test
     @DisplayName("A ticket takes the bike out of service until it is closed, and shows on the operator dashboard")
     void maintenanceTicketLifecycle() throws Exception {
         long hubId = createHub("Workshop", 2);
