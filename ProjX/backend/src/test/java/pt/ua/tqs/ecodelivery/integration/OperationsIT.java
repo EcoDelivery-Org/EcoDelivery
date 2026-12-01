@@ -217,14 +217,17 @@ class OperationsIT {
 
         send(post("/api/maintenance/tickets"), map("bikeId", bikeId, "description", " ")).andExpect(status().isBadRequest());
         send(post("/api/maintenance/tickets"), map("description", "x")).andExpect(status().isBadRequest());
-        send(post("/api/maintenance/tickets"), map("bikeId", 999, "description", "x")).andExpect(status().isNotFound());
+        send(post("/api/maintenance/tickets"), map("bikeId", 999, "description", "x", "priority", "HIGH"))
+                .andExpect(status().isNotFound());
 
         mockMvc.perform(get("/api/operator/fleet-status")).andExpect(jsonPath("$.openTickets", is(1)))
                 .andExpect(jsonPath("$.bikesByStatus.MAINTENANCE", is(1)));
         mockMvc.perform(get("/api/operator/tickets/open")).andExpect(jsonPath("$", hasSize(1)));
         mockMvc.perform(get("/api/maintenance/tickets?status=OPEN")).andExpect(jsonPath("$", hasSize(1)));
         mockMvc.perform(get("/api/maintenance/tickets")).andExpect(jsonPath("$", hasSize(1)));
-        mockMvc.perform(get("/api/maintenance/tickets/sla-breaches")).andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(get("/api/maintenance/tickets/sla-breaches"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
         mockMvc.perform(get("/api/maintenance/tickets/" + ticketId)).andExpect(jsonPath("$.bikeId", is((int) bikeId)));
         mockMvc.perform(get("/api/maintenance/tickets/999")).andExpect(status().isNotFound());
 

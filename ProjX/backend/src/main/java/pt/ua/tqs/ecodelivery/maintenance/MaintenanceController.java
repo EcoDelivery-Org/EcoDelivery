@@ -28,46 +28,49 @@ public class MaintenanceController {
         this.maintenanceService = maintenanceService;
     }
 
-    /** POST /api/maintenance/tickets */
+    /** POST /api/maintenance/tickets - open a work order (US03) */
     @PostMapping
-    public ResponseEntity<TicketResponse> openTicket(@Valid @RequestBody TicketRequest request) {
-        MaintenanceTicket ticket = maintenanceService.openTicket(request.bikeId(), request.description(), request.priority());
-        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(ticket));
+    public ResponseEntity<TicketResponse> openTicket(@RequestBody TicketRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(maintenanceService.openTicket(request)));
     }
 
-    /** GET /api/maintenance/tickets?status= */
-    @GetMapping
-    public List<TicketResponse> getTickets(@RequestParam(required = false) TicketStatus status) {
-        return maintenanceService.findTickets(status).stream().map(MaintenanceController::toResponse).toList();
-    }
-
-    /** GET /api/maintenance/tickets/sla-breaches */
+    /** GET /api/maintenance/tickets/sla-breaches - open tickets past their SLA deadline. */
     @GetMapping("/sla-breaches")
     public List<TicketResponse> getSlaBreaches() {
-        return maintenanceService.findSlaBreaches().stream().map(MaintenanceController::toResponse).toList();
+        return maintenanceService.findSlaBreaches().stream()
+                .map(MaintenanceController::toResponse).toList();
     }
 
-    /** GET /api/maintenance/tickets/{id} */
+    /** GET /api/maintenance/tickets?status=&technician= - the technician dashboard feed when filtered (US03) */
+    @GetMapping
+    public List<TicketResponse> getTickets(@RequestParam(required = false) TicketStatus status,
+                                           @RequestParam(required = false) String technician) {
+        return maintenanceService.findTickets(status, technician).stream()
+                .map(MaintenanceController::toResponse).toList();
+    }
+
+    /** GET /api/maintenance/tickets/{id} - ticket details. */
     @GetMapping("/{id}")
     public TicketResponse getTicket(@PathVariable Long id) {
         return toResponse(maintenanceService.getTicket(id));
     }
 
-    /** PATCH /api/maintenance/tickets/{id}/assign?technician= */
+    /** PATCH /api/maintenance/tickets/{id}/assign?technician= (US03) */
     @PatchMapping("/{id}/assign")
     public TicketResponse assignTechnician(@PathVariable Long id, @RequestParam String technician) {
         return toResponse(maintenanceService.assignTechnician(id, technician));
     }
 
-    /** POST /api/maintenance/tickets/{id}/close?resolution= */
+    /** POST /api/maintenance/tickets/{id}/close?resolution= (US04, not implemented yet) */
     @PostMapping("/{id}/close")
     public TicketResponse closeTicket(@PathVariable Long id, @RequestParam String resolution) {
         return toResponse(maintenanceService.closeTicket(id, resolution));
     }
 
+    /** Maps a ticket to its API representation; also used by the operator controller. */
     public static TicketResponse toResponse(MaintenanceTicket t) {
-        return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null, t.getDescription(),
-                t.getPriority(), t.getStatus(), t.getTechnician(), t.getOpenedAt(), t.getSlaDeadline(),
-                t.getClosedAt(), t.getResolution());
+        return new TicketResponse(t.getId(), t.getBike() != null ? t.getBike().getId() : null,
+                t.getDescription(), t.getDefectCategory(), t.getPriority(), t.getStatus(), t.getTechnician(),
+                t.getOpenedAt(), t.getSlaDeadline(), t.getClosedAt(), t.getResolution());
     }
 }
