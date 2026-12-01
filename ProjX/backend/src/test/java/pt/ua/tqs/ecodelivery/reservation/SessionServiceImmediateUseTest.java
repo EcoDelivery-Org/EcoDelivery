@@ -321,4 +321,18 @@ class SessionServiceImmediateUseTest {
         verify(billingService, never()).chargeDeposit(any());
         verify(hubPort).releaseBike(HUB_ID, BIKE_ID);
     }
+
+    // ---------------------------------------------------------------- DEC-33: owed amount (US 12)
+
+    @Test
+    @DisplayName("DEC-33: a courier who owes 10 € or more cannot use a bike immediately")
+    void courierOwingTheLimitCannotUseABike() {
+        when(billingService.getOwedAmount(COURIER_ID)).thenReturn(new BigDecimal("10.00"));
+        SessionService service = serviceAt(NOW);
+
+        assertThrows(BusinessRuleException.class, () -> service.startImmediateUse(COURIER_ID, BIKE_ID));
+
+        assertNothingChanged(BikeStatus.AVAILABLE);
+        verify(billingService, never()).chargeDeposit(any());
+    }
 }

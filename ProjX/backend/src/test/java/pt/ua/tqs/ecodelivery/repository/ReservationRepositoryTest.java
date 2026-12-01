@@ -223,4 +223,48 @@ class ReservationRepositoryTest {
         assertEquals(2, list.size());
         assertTrue(list.get(0).getPlannedStart().isAfter(list.get(1).getPlannedStart()));
     }
+
+    // ---------------------------------------------------------------- US 12: trips in the history
+
+    /** A session of {@code who} that actually started at {@code start}; a completed one lasted one hour. */
+    private Reservation persistSession(Courier who, LocalDateTime start, ReservationStatus status) {
+        Reservation session = new Reservation();
+        session.setCourier(who);
+        session.setBike(bike);
+        session.setStartHub(hub);
+        session.setPlannedStart(start);
+        session.setPlannedEnd(start.plusHours(4));
+        session.setActualStart(start);
+        if (status == ReservationStatus.COMPLETED) {
+            session.setEndHub(hub);
+            session.setActualEnd(start.plusHours(1));
+        }
+        session.setStatus(status);
+        return entityManager.persistAndFlush(session);
+    }
+
+    @Test
+    @DisplayName("DEC-28/DEC-34: trips are the courier's completed sessions started in [from, to), newest first")
+    void tripsAreCompletedSessionsInTheRangeNewestFirst() {
+        Reservation dayBefore = persistSession(courier, DAY.minusDays(1).plusHours(23).plusMinutes(59), ReservationStatus.COMPLETED);
+        Reservation morning = persistSession(courier, DAY.plusHours(8), ReservationStatus.COMPLETED);
+        Reservation evening = persistSession(courier, DAY.plusHours(18), ReservationStatus.COMPLETED);
+        Reservation midnight = persistSession(courier, DAY.plusDays(1), ReservationStatus.COMPLETED);
+        persistSession(courier, DAY.plusHours(12), ReservationStatus.IN_USE);
+        persistSession(courier, DAY.plusHours(13), ReservationStatus.CANCELLED);
+        persistSession(courier, DAY.plusHours(14), ReservationStatus.EXPIRED);
+
+        Courier other = new Courier();
+        other.setName("Bruno");
+        other.setEmail("bruno@rapidparcels.pt");
+        other.setCompany(courier.getCompany());
+        entityManager.persist(other);
+        persistSession(other, DAY.plusHours(9), ReservationStatus.COMPLETED);
+
+        List<Reservation> trips = reservationRepository.findTrips(courier.getId(), DAY, DAY.plusDays(1));
+
+        assertEquals(List.of(evening.getId(), morning.getId()), trips.stream().map(Reservation::getId).toList(),
+                "only this day's completed trips of this courier, newest first (not "
+                        + dayBefore.getId() + " or " + midnight.getId() + ")");
+    }
 }

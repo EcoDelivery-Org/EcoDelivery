@@ -172,6 +172,35 @@ class BillingServiceTest {
         verify(paymentRepository, never()).save(any());
     }
 
+    // ---------------------------------------------------------------- US 12: owed amount
+
+    private Payment failed(PaymentType type, String amount) {
+        Payment p = new Payment();
+        p.setType(type);
+        p.setAmount(new BigDecimal(amount));
+        p.setStatus(PaymentStatus.FAILED);
+        return p;
+    }
+
+    @Test
+    @DisplayName("DEC-33: the owed amount is the sum of the courier's failed charges (failed refunds are not owed by him)")
+    void owedAmountIsTheSumOfFailedCharges() {
+        when(paymentRepository.findByCourierIdAndStatus(9L, PaymentStatus.FAILED)).thenReturn(List.of(
+                failed(PaymentType.USAGE, "3.00"),
+                failed(PaymentType.OVERTIME, "4.50"),
+                failed(PaymentType.REFUND, "10.00")));
+
+        assertThat(billing.getOwedAmount(9L)).isEqualByComparingTo("7.50");
+    }
+
+    @Test
+    @DisplayName("DEC-33: a courier without failed charges owes nothing")
+    void nothingOwedWithoutFailedCharges() {
+        when(paymentRepository.findByCourierIdAndStatus(9L, PaymentStatus.FAILED)).thenReturn(List.of());
+
+        assertThat(billing.getOwedAmount(9L)).isEqualByComparingTo("0");
+    }
+
     @Test
     @DisplayName("A payment is found by id, and an unknown id is reported")
     void getPayment() {
