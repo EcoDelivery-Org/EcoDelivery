@@ -33,6 +33,8 @@ import pt.ua.tqs.ecodelivery.model.PaymentStatus;
 import pt.ua.tqs.ecodelivery.model.PaymentType;
 import pt.ua.tqs.ecodelivery.model.Reservation;
 import pt.ua.tqs.ecodelivery.policy.PolicyService;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort.GatewayResult;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -219,5 +221,40 @@ class BillingServiceTest {
         when(paymentRepository.findByCourierIdOrderByCreatedAtDesc(9L)).thenReturn(List.of(payment));
 
         assertThat(billing.findByCourier(9L)).containsExactly(payment);
+    }
+
+    @Test
+    @DisplayName("A declined deposit is recorded as FAILED with the gateway reference")
+    void declinedDeposit() {
+        PaymentGatewayPort gateway = org.mockito.Mockito.mock(PaymentGatewayPort.class);
+        when(gateway.charge(any(), any())).thenReturn(GatewayResult.declined("REF-1", "Card declined"));
+        BillingService b = new BillingService(paymentRepository,
+                new PolicyService(20, Duration.ofHours(6), new BigDecimal("10.00"), new BigDecimal("0.10"), 1,
+                        Duration.ofMinutes(15)), gateway, Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+
+        Payment p = b.chargeDeposit(reservation(NOW, null));
+
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(p.getGatewayReference()).isEqualTo("REF-1");
+    }
+
+    @Test
+    @DisplayName("Refund goes through the gateway using the deposit's reference")
+    void refundUsesGateway() {
+        PaymentGatewayPort gateway = org.mockito.Mockito.mock(PaymentGatewayPort.class);
+        when(gateway.refund("DEP-1", new BigDecimal("10.00"))).thenReturn(GatewayResult.approved("RF-1"));
+        Payment deposit = new Payment();
+        deposit.setAmount(new BigDecimal("10.00"));
+        deposit.setGatewayReference("DEP-1");
+        when(paymentRepository.findByReservationIdAndTypeAndStatus(5L, PaymentType.DEPOSIT, PaymentStatus.SUCCEEDED))
+                .thenReturn(List.of(deposit));
+        BillingService b = new BillingService(paymentRepository,
+                new PolicyService(20, Duration.ofHours(6), new BigDecimal("10.00"), new BigDecimal("0.10"), 1,
+                        Duration.ofMinutes(15)), gateway, Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
+
+        Payment refund = b.refundDeposit(reservation(NOW, null));
+
+        assertThat(refund.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(refund.getGatewayReference()).isEqualTo("RF-1");
     }
 }

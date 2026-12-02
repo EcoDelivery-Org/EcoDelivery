@@ -40,9 +40,13 @@ public class MaintenanceTicket {
 
     private LocalDateTime slaDeadline;
 
+    private LocalDateTime startedAt;
+
     private LocalDateTime closedAt;
 
     private String resolution;
+
+    private String partsReplaced;
 
     public MaintenanceTicket() {
         // required by JPA
@@ -114,6 +118,22 @@ public class MaintenanceTicket {
 
     public void setSlaDeadline(LocalDateTime slaDeadline) {
         this.slaDeadline = slaDeadline;
+    }
+
+    public LocalDateTime getStartedAt() {
+        return startedAt;
+    }
+
+    public void setStartedAt(LocalDateTime startedAt) {
+        this.startedAt = startedAt;
+    }
+
+    public String getPartsReplaced() {
+        return partsReplaced;
+    }
+
+    public void setPartsReplaced(String partsReplaced) {
+        this.partsReplaced = partsReplaced;
     }
 
     public LocalDateTime getClosedAt() {

@@ -21,6 +21,11 @@ springdoc:
     path: /swagger-ui.html
 
 ecodelivery:
+  payment:
+    gateway:
+      # Simulated gateway: decline every charge, or only those above an amount
+      simulate-decline: false
+      # decline-above: 50.00
   # Loads demo companies, couriers, hubs and bikes when the database is empty
   seed:
     enabled: true

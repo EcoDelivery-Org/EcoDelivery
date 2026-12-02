@@ -5,9 +5,12 @@ const API_BASE = window.location.protocol === 'file:'
 
 const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
+const DASHBOARD_REFRESH_MS = 10000;
 
 const state = { hubs: [], bikes: [], logs: [], reservations: [], tickets: [], history: null };
 let refreshTimer = null;
+let dashboardTimer = null;
+let dashboardLoading = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,6 +33,7 @@ const RESERVATION_STATUS = {
 const TICKET_STATUS = {
   OPEN:     { label: 'Aberto',    cls: 'badge-warning' },
   ASSIGNED: { label: 'Atribuído', cls: 'badge-info' },
+  IN_PROGRESS: { label: 'Em curso', cls: 'badge-info' },
   CLOSED:   { label: 'Fechado',   cls: 'badge-success' }
 };
 
@@ -69,7 +73,9 @@ function onLogin(e) {
 function logout() {
   sessionStorage.removeItem(SESSION_KEY);
   clearInterval(refreshTimer);
+  clearInterval(dashboardTimer);
   refreshTimer = null;
+  dashboardTimer = null;
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
 }
@@ -84,13 +90,22 @@ function enterApp(email) {
     setupNavigation();
     setupForms();
     setupTableActions();
+    setupTechnician();
     initHubMap();
     appInitialised = true;
   }
 
   showView(location.hash.replace('#', '') || 'overview');
   refreshAll();
-  refreshTimer = setInterval(refreshAll, REFRESH_MS);
+  if ($('view-overview').classList.contains('active')) refreshDashboard();
+  clearInterval(refreshTimer);
+  clearInterval(dashboardTimer);
+  refreshTimer = setInterval(() => {
+    if (!$('view-overview').classList.contains('active') && !document.hidden) refreshAll();
+  }, REFRESH_MS);
+  dashboardTimer = setInterval(() => {
+    if ($('view-overview').classList.contains('active') && !document.hidden) refreshDashboard();
+  }, DASHBOARD_REFRESH_MS);
 }
 
 // ================= Navigation =================
@@ -102,16 +117,21 @@ function setupNavigation() {
     btn.addEventListener('click', () => $(btn.dataset.toggle).classList.toggle('hidden')));
 
   document.querySelectorAll('[data-action="refresh"]').forEach(btn =>
-    btn.addEventListener('click', refreshAll));
+    btn.addEventListener('click', () => { refreshAll(); if ($('view-overview').classList.contains('active')) refreshDashboard(); }));
+
+  document.querySelectorAll('[data-view-link]').forEach(btn =>
+    btn.addEventListener('click', () => showView(btn.dataset.viewLink)));
 
   window.addEventListener('hashchange', () => showView(location.hash.replace('#', '')));
 }
 
 function showView(name) {
   if (!$(`view-${name}`)) name = 'overview';
+  const wasOverview = $('view-overview').classList.contains('active');
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
+  if (name === 'overview' && !wasOverview) refreshDashboard();
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
   if (name === 'hubs' && map.instance) {
@@ -140,6 +160,7 @@ async function refreshAll() {
   renderTickets();        // depends on bikes
   renderTicketBikeSelect();
   renderStats();
+  renderTechnician();
 }
 
 async function safeLoad(fn, label) {
@@ -377,13 +398,7 @@ function renderReservations() {
   }).join('');
 }
 
-// ================= Maintenance tickets (US03) =================
-const TICKET_STATUS = {
-  OPEN:     { label: 'Aberto',     cls: 'badge-warning' },
-  ASSIGNED: { label: 'Atribuído',  cls: 'badge-info' },
-  CLOSED:   { label: 'Fechado',    cls: 'badge-success' }
-};
-
+// ================= Maintenance tickets (US03/US04) =================
 const DEFECT_LABEL = {
   BATTERY: 'Bateria', SENSOR: 'Sensor', BRAKES: 'Travões', TIRES: 'Pneus',
   FRAME: 'Quadro', ELECTRONICS: 'Eletrónica', OTHER: 'Outro'
@@ -470,15 +485,51 @@ function renderLogs() {
 
 // ================= Stats =================
 function renderStats() {
-  // Prefer the server-side fleet overview; fall back to counting the loaded bikes.
-  const server = state.fleet?.bikesByStatus;
-  const count = (status) => server ? (server[status] ?? 0) : state.bikes.filter(b => b.status === status).length;
-  $('statOpenTickets').textContent = state.fleet?.openTickets ?? state.tickets.filter(t => t.status !== 'CLOSED').length;
   $('statHubCount').textContent = state.hubs.length;
-  $('statBikeCount').textContent = state.bikes.length;
-  $('statAvailableBikes').textContent = count('AVAILABLE');
-  $('statReservedBikes').textContent = count('RESERVED');
-  $('statMaintenanceBikes').textContent = count('MAINTENANCE');
+}
+
+// Dashboard requests are independent so one failing section keeps the others usable.
+async function refreshDashboard() {
+  if (dashboardLoading || $('appView').classList.contains('hidden') || document.hidden) return;
+  dashboardLoading = true;
+  const [fleet, tickets] = await Promise.allSettled([
+    api('/operator/fleet-status'), api('/operator/tickets/open')
+  ]);
+  if (fleet.status === 'fulfilled') {
+    const data = fleet.value;
+    const states = data.bikesByStatus || {};
+    const values = {
+      statBikeCount: data.totalVehicles,
+      statAvailableBikes: states.AVAILABLE,
+      statReservedBikes: states.RESERVED,
+      statInUseBikes: states.IN_USE,
+      statMaintenanceBikes: states.MAINTENANCE,
+      statRetiredBikes: states.RETIRED,
+      statInactiveBikes: data.inactiveVehicles,
+      statBookableBikes: data.bookableVehicles,
+      statActiveRentals: data.activeRentals,
+      statOpenTickets: data.openTickets
+    };
+    Object.entries(values).forEach(([id, value]) => { $(id).textContent = value ?? 0; });
+    $('dashboardRentalsEmpty').classList.toggle('hidden', data.activeRentals !== 0);
+    const byStatus = data.ticketsByStatus || {};
+    $('ticketStatusCounts').textContent = `Abertos: ${byStatus.OPEN ?? 0} · Atribuídos: ${byStatus.ASSIGNED ?? 0} · Em curso: ${byStatus.IN_PROGRESS ?? 0}`;
+    $('dashboardFleetStatus').textContent = '';
+  } else {
+    $('dashboardFleetStatus').textContent = 'Não foi possível atualizar os indicadores. A tentar novamente…';
+  }
+  if (tickets.status === 'fulfilled') {
+    const list = tickets.value;
+    $('dashboardTicketsStatus').textContent = list.length ? '' : 'Sem tickets de manutenção pendentes.';
+    $('dashboardTickets').innerHTML = list.slice(0, 5).map(t => {
+      const bike = state.bikes.find(b => b.id === t.bikeId);
+      const deadline = t.slaDeadline ? fmtDateTime(t.slaDeadline) : 'Sem prazo';
+      return `<li><strong>#${esc(t.id)}</strong> · ${esc(bike?.serialNumber || `Bike #${t.bikeId}`)} · ${esc(TICKET_PRIORITY[t.priority]?.label || t.priority)} · ${esc(TICKET_STATUS[t.status]?.label || t.status)}<br><span class="muted">${esc(t.technician || 'Sem técnico')} · ${esc(deadline)}</span></li>`;
+    }).join('');
+  } else {
+    $('dashboardTicketsStatus').textContent = 'Não foi possível atualizar a fila. A tentar novamente…';
+  }
+  dashboardLoading = false;
 }
 
 // ================= Forms =================
@@ -553,16 +604,6 @@ function setupForms() {
     toast(`Sessão #${data.id} iniciada.`, 'success');
   }));
 
-  handleForm('createTicketForm', async () => {
-    const payload = {
-      bikeId: parseInt($('ticketBikeId').value, 10),
-      description: $('ticketDescription').value.trim(),
-      priority: $('ticketPriority').value
-    };
-    const t = await api('/maintenance/tickets', { method: 'POST', body: JSON.stringify(payload) });
-    toast(`Ticket #${t.id} aberto. A e-bike passou a manutenção.`, 'success');
-  });
-  $('ticketStatusFilter').addEventListener('change', renderTickets);
 
   handleForm('createCompanyForm', async () => {
     const c = await api('/companies', { method: 'POST', body: JSON.stringify({ name: $('companyName').value.trim() }) });
@@ -709,6 +750,94 @@ async function runAction(fn) {
   }
 }
 
+// ================= Technician workspace (US04) =================
+function technicianName() {
+  return $('technicianName').value.trim();
+}
+
+async function renderTechnician() {
+  const tbody = $('technicianTableBody');
+  const name = technicianName();
+  if (!name) return setEmpty(tbody, 5, 'Indique o seu nome para ver as tarefas.');
+  let tickets;
+  try {
+    tickets = await api(`/maintenance/tickets?technician=${encodeURIComponent(name)}`);
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  tickets = tickets.filter(t => t.status !== 'CLOSED');   // backend order: most urgent SLA first
+  if (!tickets.length) return setEmpty(tbody, 5, 'Sem tarefas atribuídas.');
+  const now = new Date();
+  tbody.innerHTML = tickets.map(t => {
+    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
+    const bike = state.bikes.find(b => b.id === t.bikeId);
+    const deadline = t.slaDeadline ? new Date(t.slaDeadline) : null;
+    const overdue = deadline && deadline < now;
+    const start = t.status === 'ASSIGNED'
+      ? `<button class="btn btn-sm" data-tech-start="${t.id}">Iniciar</button>` : '';
+    return `
+      <tr>
+        <td><strong>#${t.id}</strong> ${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}<div class="sub">${esc(t.description)}</div></td>
+        <td>${DEFECT_LABEL[t.defectCategory] || '—'}<div class="sub">Prioridade ${PRIORITY_LABEL[t.priority] || t.priority}</div></td>
+        <td class="${overdue ? 'low' : ''}">${deadline ? deadline.toLocaleString('pt-PT') : '—'}${overdue ? ' (em atraso)' : ''}</td>
+        <td><span class="badge ${st.cls}">${st.label}</span></td>
+        <td>${start} <button class="btn btn-sm btn-primary" data-tech-complete="${t.id}">Concluir</button></td>
+      </tr>`;
+  }).join('');
+}
+
+function askCompletion() {
+  const dialog = $('completeDialog');
+  $('completeForm').reset();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'ok') return resolve(null);
+      const battery = parseInt($('completeBattery').value, 10);
+      resolve({
+        resolution: $('completeResolution').value.trim(),
+        partsReplaced: $('completeParts').value.trim() || null,
+        batteryLevel: Number.isNaN(battery) ? null : battery,
+        faultResolved: $('completeFault').checked
+      });
+    }, { once: true });
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+
+function setupTechnician() {
+  $('technicianName').value = localStorage.getItem('technicianName') || '';
+  $('technicianName').addEventListener('change', () => {
+    localStorage.setItem('technicianName', technicianName());
+    renderTechnician();
+  });
+  $('technicianTableBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const technician = technicianName();
+    if (btn.dataset.techStart) {
+      runAction(async () => {
+        await api(`/maintenance/tickets/${btn.dataset.techStart}/start?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
+        toast('Intervenção iniciada.', 'success');
+      });
+    } else if (btn.dataset.techComplete) {
+      const report = await askCompletion();
+      if (!report) return;
+      runAction(async () => {
+        const result = await api(`/maintenance/tickets/${btn.dataset.techComplete}/complete`, {
+          method: 'POST',
+          body: JSON.stringify({ technician, ...report })
+        });
+        if (result.returnedToService) {
+          toast('Ticket concluído. A e-bike voltou a estar disponível.', 'success');
+        } else {
+          toast(`Ticket concluído, mas a e-bike continua em manutenção: ${result.blockers.join('; ')}`, 'error');
+        }
+      });
+    }
+  });
+}
+
 // ================= Table actions (event delegation) =================
 function setupTableActions() {
   $('hubsTableBody').addEventListener('click', (e) => {
@@ -734,7 +863,8 @@ function setupTableActions() {
     if (btn.dataset.bikeEdit) {
       openBikeEdit(Number(btn.dataset.bikeEdit));
     } else if (btn.dataset.bikeTicket) {
-      $('ticketBikeId').value = btn.dataset.bikeTicket;
+      $('ticketFormCard').classList.remove('hidden');
+      $('ticketBike').value = btn.dataset.bikeTicket;
       showView('maintenance');
       $('ticketDescription').focus();
     } else if (btn.dataset.bikeStatus) {

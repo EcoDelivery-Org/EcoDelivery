@@ -14,6 +14,8 @@ import pt.ua.tqs.ecodelivery.model.ReservationStatus;
 @Repository
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
 
+    long countByStatus(ReservationStatus status);
+
     List<Reservation> findByBikeIdAndStatus(Long bikeId, ReservationStatus status);
 
     /**

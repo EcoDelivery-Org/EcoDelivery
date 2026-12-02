@@ -17,5 +17,7 @@ public record TicketResponse(
         LocalDateTime openedAt,
         LocalDateTime slaDeadline,
         LocalDateTime closedAt,
-        String resolution) {
+        String resolution,
+        LocalDateTime startedAt,
+        String partsReplaced) {
 }
