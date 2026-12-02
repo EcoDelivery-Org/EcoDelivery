@@ -54,6 +54,22 @@ services:
     networks:
       - ecodelivery-net
 
+  telemetry-simulator:
+    build: ./telemetry-simulator
+    restart: unless-stopped
+    environment:
+      TELEMETRY_BACKEND_URL: http://backend:8080/api/telemetry
+      TELEMETRY_BIKE_IDS: ${TELEMETRY_BIKE_IDS:-}
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-30}
+      TELEMETRY_BATTERY_LEVEL: ${TELEMETRY_BATTERY_LEVEL:-75}
+      TELEMETRY_HUB_ID: ${TELEMETRY_HUB_ID:-}
+      TELEMETRY_LOCKED: ${TELEMETRY_LOCKED:-true}
+      TELEMETRY_FAULT: ${TELEMETRY_FAULT:-false}
+    depends_on:
+      - backend
+    networks:
+      - ecodelivery-net
+
 volumes:
   postgres_data:
 

@@ -9,9 +9,16 @@ import pt.ua.tqs.ecodelivery.model.TicketStatus;
 /** Data access for MaintenanceTicket. */
 @Repository
 public interface MaintenanceTicketRepository extends JpaRepository<MaintenanceTicket, Long> {
-    List<MaintenanceTicket> findByStatus(TicketStatus status);
-
-    List<MaintenanceTicket> findByStatusNot(TicketStatus status);
 
     boolean existsByBikeIdAndStatusNot(Long bikeId, TicketStatus status);
+
+    List<MaintenanceTicket> findByStatusOrderByOpenedAtDesc(TicketStatus status);
+
+    List<MaintenanceTicket> findByTechnicianOrderBySlaDeadlineAsc(String technician);
+
+    List<MaintenanceTicket> findByTechnicianAndStatusOrderBySlaDeadlineAsc(String technician, TicketStatus status);
+
+    List<MaintenanceTicket> findByStatusNotOrderBySlaDeadlineAsc(TicketStatus status);
+
+    List<MaintenanceTicket> findAllByOrderByOpenedAtDesc();
 }

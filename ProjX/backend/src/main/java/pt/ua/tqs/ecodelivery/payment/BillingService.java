@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
 import pt.ua.tqs.ecodelivery.model.PaymentStatus;
@@ -20,6 +21,7 @@ import pt.ua.tqs.ecodelivery.adapter.SandboxPaymentGatewayAdapter;
 import pt.ua.tqs.ecodelivery.policy.PolicyService;
 import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort;
 import pt.ua.tqs.ecodelivery.port.PaymentResult;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort.GatewayResult;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 
 /** Business logic for deposits, overtime charges and refunds. */
@@ -131,13 +133,18 @@ public class BillingService {
     }
 
     private Payment record(Reservation reservation, PaymentType type, BigDecimal amount) {
+        Long courierId = reservation.getCourier() != null ? reservation.getCourier().getId() : null;
+        return record(reservation, type, amount, gateway.charge(courierId, amount));
+    }
+
+    private Payment record(Reservation reservation, PaymentType type, BigDecimal amount, GatewayResult result) {
         Payment payment = new Payment();
         payment.setReservation(reservation);
         payment.setCourier(reservation.getCourier());
         payment.setType(type);
         payment.setAmount(amount);
-        payment.setStatus(PaymentStatus.SUCCEEDED);
-        payment.setGatewayReference("SIM-" + UUID.randomUUID());
+        payment.setStatus(result.approved() ? PaymentStatus.SUCCEEDED : PaymentStatus.FAILED);
+        payment.setGatewayReference(result.reference());
         payment.setCreatedAt(LocalDateTime.now(clock));
         return paymentRepository.save(payment);
     }
