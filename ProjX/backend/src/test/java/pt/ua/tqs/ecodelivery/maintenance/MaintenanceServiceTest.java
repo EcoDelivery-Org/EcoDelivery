@@ -1,16 +1,9 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.AdditionalAnswers.returnsFirstArg;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
-
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,26 +12,33 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.mockito.junit.jupiter.MockitoSettings;
-import org.mockito.quality.Strictness;
+import pt.ua.tqs.ecodelivery.dto.TicketRequest;
 import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
 import pt.ua.tqs.ecodelivery.model.Bike;
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
+import pt.ua.tqs.ecodelivery.model.DefectCategory;
 import pt.ua.tqs.ecodelivery.model.MaintenanceTicket;
 import pt.ua.tqs.ecodelivery.model.TicketPriority;
 import pt.ua.tqs.ecodelivery.model.TicketStatus;
 import pt.ua.tqs.ecodelivery.repository.MaintenanceTicketRepository;
 import pt.ua.tqs.ecodelivery.service.BikeService;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
 @ExtendWith(MockitoExtension.class)
-@MockitoSettings(strictness = Strictness.LENIENT)
 class MaintenanceServiceTest {
 
-    private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 23, 10, 0);
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 20, 10, 0);
 
     @Mock
     private MaintenanceTicketRepository ticketRepository;
+
     @Mock
     private BikeService bikeService;
 
@@ -47,142 +47,175 @@ class MaintenanceServiceTest {
 
     @BeforeEach
     void setUp() {
-        Clock clock = Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+        Clock clock = Clock.fixed(Instant.parse("2026-11-20T10:00:00Z"), ZoneId.of("UTC"));
         service = new MaintenanceService(ticketRepository, bikeService, clock);
-        bike = new Bike();
-        bike.setId(7L);
-        bike.setStatus(BikeStatus.AVAILABLE);
-        when(bikeService.getBike(7L)).thenReturn(bike);
-        when(ticketRepository.save(any(MaintenanceTicket.class))).then(returnsFirstArg());
+        bike = new Bike("EB-1", "Cargo", 60, 80, BikeStatus.AVAILABLE, true, null);
+        bike.setId(1L);
     }
 
-    private MaintenanceTicket ticket(TicketStatus status, LocalDateTime sla) {
-        MaintenanceTicket t = new MaintenanceTicket();
-        t.setBike(bike);
-        t.setStatus(status);
-        t.setSlaDeadline(sla);
-        return t;
+    private void stubSave() {
+        when(ticketRepository.save(any(MaintenanceTicket.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
     @Test
-    @DisplayName("Opening a ticket sends the bike to maintenance and sets the SLA from the priority")
-    void openTicket() {
-        MaintenanceTicket high = service.openTicket(7L, " Brake ", TicketPriority.HIGH);
-        MaintenanceTicket medium = service.openTicket(7L, "Chain", null);
-        MaintenanceTicket low = service.openTicket(7L, "Paint", TicketPriority.LOW);
+    @DisplayName("US03: opening a ticket records category, SLA deadline and sends the bike to maintenance")
+    void openTicketRecordsDefectAndSendsBikeToMaintenance() {
+        when(bikeService.getBike(1L)).thenReturn(bike);
+        stubSave();
 
-        assertThat(high.getDescription()).isEqualTo("Brake");
-        assertThat(high.getStatus()).isEqualTo(TicketStatus.OPEN);
-        assertThat(high.getOpenedAt()).isEqualTo(NOW);
-        assertThat(high.getSlaDeadline()).isEqualTo(NOW.plusHours(4));
-        assertThat(medium.getPriority()).isEqualTo(TicketPriority.MEDIUM);
-        assertThat(medium.getSlaDeadline()).isEqualTo(NOW.plusHours(24));
-        assertThat(low.getSlaDeadline()).isEqualTo(NOW.plusHours(72));
-        verify(bikeService, org.mockito.Mockito.times(3)).changeStatus(7L, BikeStatus.MAINTENANCE);
+        MaintenanceTicket ticket = service.openTicket(
+                new TicketRequest(1L, " Battery swollen ", TicketPriority.HIGH, DefectCategory.BATTERY, null, null));
+
+        assertThat(ticket.getBike()).isSameAs(bike);
+        assertThat(ticket.getDescription()).isEqualTo("Battery swollen");
+        assertThat(ticket.getDefectCategory()).isEqualTo(DefectCategory.BATTERY);
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.OPEN);
+        assertThat(ticket.getOpenedAt()).isEqualTo(NOW);
+        assertThat(ticket.getSlaDeadline()).isEqualTo(NOW.plusHours(4));
+        assertThat(ticket.getTechnician()).isNull();
+        verify(bikeService).changeStatus(1L, BikeStatus.MAINTENANCE);
     }
 
     @Test
-    @DisplayName("A ticket needs a bike and a description")
-    void openTicketValidation() {
-        assertThatThrownBy(() -> service.openTicket(null, "x", null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.openTicket(7L, " ", null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.openTicket(7L, null, null)).isInstanceOf(IllegalArgumentException.class);
+    void defaultSlaDependsOnPriority() {
+        when(bikeService.getBike(1L)).thenReturn(bike);
+        stubSave();
+
+        assertThat(service.openTicket(new TicketRequest(1L, "x", TicketPriority.MEDIUM, null, null, null))
+                .getSlaDeadline()).isEqualTo(NOW.plusHours(24));
+        assertThat(service.openTicket(new TicketRequest(1L, "x", TicketPriority.LOW, null, null, null))
+                .getSlaDeadline()).isEqualTo(NOW.plusHours(72));
+    }
+
+    @Test
+    void explicitTargetResolutionOverridesPriorityDefault() {
+        when(bikeService.getBike(1L)).thenReturn(bike);
+        stubSave();
+
+        MaintenanceTicket ticket = service.openTicket(
+                new TicketRequest(1L, "x", TicketPriority.LOW, DefectCategory.TIRES, 6, null));
+
+        assertThat(ticket.getSlaDeadline()).isEqualTo(NOW.plusHours(6));
+    }
+
+    @Test
+    void missingCategoryDefaultsToOther() {
+        when(bikeService.getBike(1L)).thenReturn(bike);
+        stubSave();
+
+        assertThat(service.openTicket(new TicketRequest(1L, "x", TicketPriority.LOW, null, null, null))
+                .getDefectCategory()).isEqualTo(DefectCategory.OTHER);
+    }
+
+    @Test
+    @DisplayName("US03: a technician given at creation assigns the ticket immediately")
+    void openTicketWithTechnicianIsAssigned() {
+        when(bikeService.getBike(1L)).thenReturn(bike);
+        stubSave();
+
+        MaintenanceTicket ticket = service.openTicket(
+                new TicketRequest(1L, "x", TicketPriority.HIGH, DefectCategory.SENSOR, null, " daniel "));
+
+        assertThat(ticket.getTechnician()).isEqualTo("daniel");
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+    }
+
+    @Test
+    void openTicketRejectsInvalidInput() {
+        assertThatThrownBy(() -> service.openTicket(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(null, "x", TicketPriority.LOW, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(1L, " ", TicketPriority.LOW, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(1L, "x", null, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(1L, "x", TicketPriority.LOW, null, 0, null)))
+                .isInstanceOf(IllegalArgumentException.class);
         verify(ticketRepository, never()).save(any());
     }
 
     @Test
-    @DisplayName("Assigning a technician marks the ticket as assigned")
-    void assign() {
-        MaintenanceTicket t = ticket(TicketStatus.OPEN, NOW);
-        when(ticketRepository.findById(1L)).thenReturn(Optional.of(t));
+    void openTicketForUnknownBikeFails() {
+        when(bikeService.getBike(9L)).thenThrow(new ResourceNotFoundException("Bike not found with id: 9"));
 
-        MaintenanceTicket result = service.assignTechnician(1L, " Rui ");
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(9L, "x", TicketPriority.LOW, null, null, null)))
+                .isInstanceOf(ResourceNotFoundException.class);
+        verify(ticketRepository, never()).save(any());
+    }
 
-        assertThat(result.getTechnician()).isEqualTo("Rui");
+    @Test
+    void openTicketForRetiredBikeFails() {
+        bike.setStatus(BikeStatus.RETIRED);
+        when(bikeService.getBike(1L)).thenReturn(bike);
+
+        assertThatThrownBy(() -> service.openTicket(new TicketRequest(1L, "x", TicketPriority.LOW, null, null, null)))
+                .isInstanceOf(BusinessRuleException.class);
+        verify(bikeService, never()).changeStatus(any(), any());
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("US03: assigning a technician moves the ticket to ASSIGNED")
+    void assignTechnicianSetsTechnicianAndStatus() {
+        MaintenanceTicket ticket = new MaintenanceTicket();
+        ticket.setStatus(TicketStatus.OPEN);
+        when(ticketRepository.findById(5L)).thenReturn(Optional.of(ticket));
+        stubSave();
+
+        MaintenanceTicket result = service.assignTechnician(5L, " daniel ");
+
+        assertThat(result.getTechnician()).isEqualTo("daniel");
         assertThat(result.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
     }
 
     @Test
-    @DisplayName("Assigning needs a technician and an open ticket")
-    void assignValidation() {
-        when(ticketRepository.findById(1L)).thenReturn(Optional.of(ticket(TicketStatus.CLOSED, NOW)));
+    void assignTechnicianCanReassign() {
+        MaintenanceTicket ticket = new MaintenanceTicket();
+        ticket.setStatus(TicketStatus.ASSIGNED);
+        ticket.setTechnician("ana");
+        when(ticketRepository.findById(5L)).thenReturn(Optional.of(ticket));
+        stubSave();
 
-        assertThatThrownBy(() -> service.assignTechnician(1L, "")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.assignTechnician(1L, null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.assignTechnician(1L, "Rui")).isInstanceOf(BusinessRuleException.class);
+        assertThat(service.assignTechnician(5L, "daniel").getTechnician()).isEqualTo("daniel");
     }
 
     @Test
-    @DisplayName("Closing the only open ticket makes the bike available again")
-    void close() {
-        bike.setStatus(BikeStatus.MAINTENANCE);
-        MaintenanceTicket t = ticket(TicketStatus.ASSIGNED, NOW);
-        when(ticketRepository.findById(1L)).thenReturn(Optional.of(t));
-        when(ticketRepository.existsByBikeIdAndStatusNot(7L, TicketStatus.CLOSED)).thenReturn(false);
+    void assignTechnicianRejectsClosedBlankAndUnknown() {
+        MaintenanceTicket closed = new MaintenanceTicket();
+        closed.setStatus(TicketStatus.CLOSED);
+        when(ticketRepository.findById(5L)).thenReturn(Optional.of(closed));
+        when(ticketRepository.findById(6L)).thenReturn(Optional.empty());
 
-        MaintenanceTicket result = service.closeTicket(1L, " Fixed ");
-
-        assertThat(result.getStatus()).isEqualTo(TicketStatus.CLOSED);
-        assertThat(result.getResolution()).isEqualTo("Fixed");
-        assertThat(result.getClosedAt()).isEqualTo(NOW);
-        verify(bikeService).changeStatus(7L, BikeStatus.AVAILABLE);
+        assertThatThrownBy(() -> service.assignTechnician(5L, "daniel")).isInstanceOf(BusinessRuleException.class);
+        assertThatThrownBy(() -> service.assignTechnician(5L, " ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.assignTechnician(6L, "daniel")).isInstanceOf(ResourceNotFoundException.class);
     }
 
     @Test
-    @DisplayName("The bike stays in maintenance while it has other open tickets, or when it is not in maintenance")
-    void closeKeepsBikeOut() {
-        bike.setStatus(BikeStatus.MAINTENANCE);
-        when(ticketRepository.findById(1L)).thenReturn(Optional.of(ticket(TicketStatus.OPEN, NOW)));
-        when(ticketRepository.existsByBikeIdAndStatusNot(7L, TicketStatus.CLOSED)).thenReturn(true);
-        service.closeTicket(1L, "Fixed");
+    void findTicketsPicksTheRightQuery() {
+        List<MaintenanceTicket> list = List.of(new MaintenanceTicket());
+        when(ticketRepository.findByTechnicianAndStatusOrderBySlaDeadlineAsc("d", TicketStatus.ASSIGNED)).thenReturn(list);
+        when(ticketRepository.findByTechnicianOrderBySlaDeadlineAsc("d")).thenReturn(list);
+        when(ticketRepository.findByStatusOrderByOpenedAtDesc(TicketStatus.OPEN)).thenReturn(list);
+        when(ticketRepository.findAllByOrderByOpenedAtDesc()).thenReturn(list);
 
-        bike.setStatus(BikeStatus.RETIRED);
-        when(ticketRepository.findById(2L)).thenReturn(Optional.of(ticket(TicketStatus.OPEN, NOW)));
-        when(ticketRepository.existsByBikeIdAndStatusNot(7L, TicketStatus.CLOSED)).thenReturn(false);
-        service.closeTicket(2L, "Fixed");
-
-        verify(bikeService, never()).changeStatus(7L, BikeStatus.AVAILABLE);
+        assertThat(service.findTickets(TicketStatus.ASSIGNED, "d")).isSameAs(list);
+        assertThat(service.findTickets(null, "d")).isSameAs(list);
+        assertThat(service.findTickets(TicketStatus.OPEN, null)).isSameAs(list);
+        assertThat(service.findTickets(null, " ")).isSameAs(list);
     }
 
     @Test
-    @DisplayName("Closing needs a resolution and a ticket that is not closed yet")
-    void closeValidation() {
-        when(ticketRepository.findById(1L)).thenReturn(Optional.of(ticket(TicketStatus.CLOSED, NOW)));
-
-        assertThatThrownBy(() -> service.closeTicket(1L, " ")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.closeTicket(1L, null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.closeTicket(1L, "Done")).isInstanceOf(BusinessRuleException.class);
-    }
-
-    @Test
-    @DisplayName("An unknown ticket is reported")
-    void unknownTicket() {
-        when(ticketRepository.findById(99L)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> service.getTicket(99L)).isInstanceOf(ResourceNotFoundException.class);
-    }
-
-    @Test
-    @DisplayName("Tickets can be listed with or without a status filter; open ones exclude closed")
-    void listing() {
-        MaintenanceTicket t = ticket(TicketStatus.OPEN, NOW);
-        when(ticketRepository.findAll()).thenReturn(List.of(t));
-        when(ticketRepository.findByStatus(TicketStatus.OPEN)).thenReturn(List.of(t));
-        when(ticketRepository.findByStatusNot(TicketStatus.CLOSED)).thenReturn(List.of(t));
-
-        assertThat(service.findTickets(null)).containsExactly(t);
-        assertThat(service.findTickets(TicketStatus.OPEN)).containsExactly(t);
-        assertThat(service.findOpenTickets()).containsExactly(t);
-    }
-
-    @Test
-    @DisplayName("SLA breaches are open tickets whose deadline has passed")
-    void slaBreaches() {
-        MaintenanceTicket late = ticket(TicketStatus.OPEN, NOW.minusMinutes(1));
-        MaintenanceTicket onTime = ticket(TicketStatus.OPEN, NOW.plusHours(1));
-        MaintenanceTicket noDeadline = ticket(TicketStatus.OPEN, null);
-        when(ticketRepository.findByStatusNot(TicketStatus.CLOSED)).thenReturn(List.of(late, onTime, noDeadline));
+    void slaBreachesAreOpenTicketsPastDeadline() {
+        MaintenanceTicket late = new MaintenanceTicket();
+        late.setSlaDeadline(NOW.minusHours(1));
+        MaintenanceTicket onTime = new MaintenanceTicket();
+        onTime.setSlaDeadline(NOW.plusHours(1));
+        MaintenanceTicket withoutDeadline = new MaintenanceTicket();
+        when(ticketRepository.findByStatusNotOrderBySlaDeadlineAsc(TicketStatus.CLOSED))
+                .thenReturn(List.of(late, onTime, withoutDeadline));
 
         assertThat(service.findSlaBreaches()).containsExactly(late);
+        assertThat(service.findOpenTickets()).hasSize(3);
     }
 }

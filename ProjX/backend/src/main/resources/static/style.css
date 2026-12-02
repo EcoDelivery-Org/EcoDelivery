@@ -220,3 +220,5 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .table.charges td { border: none; padding: 4px 8px; }
 .spacer { flex: 1; }
 
+.inline-assign { display: flex; gap: 6px; align-items: center; }
+.inline-assign input { min-width: 130px; }
