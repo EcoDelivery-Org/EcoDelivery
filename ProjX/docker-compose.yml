@@ -5,15 +5,13 @@ services:
     container_name: ecodelivery-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ecodelivery
-      POSTGRES_USER: ecodelivery
-      POSTGRES_PASSWORD: ecodelivery
-    ports:
-      - "5432:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-ecodelivery}
+      POSTGRES_USER: ${POSTGRES_USER:-ecodelivery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ProjX/.env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ecodelivery -d ecodelivery"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -28,12 +26,9 @@ services:
     container_name: ecodelivery-backend
     restart: unless-stopped
     environment:
-      DB_URL: jdbc:postgresql://db:5432/ecodelivery
-      DB_USER: ecodelivery
-      DB_PASSWORD: ecodelivery
-      SPRING_JPA_HIBERNATE_DDL_AUTO: update
-    ports:
-      - "8080:8080"
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-ecodelivery}
+      DB_USER: ${POSTGRES_USER:-ecodelivery}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ProjX/.env}
     depends_on:
       db:
         condition: service_healthy
@@ -48,9 +43,16 @@ services:
     container_name: ecodelivery-frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
     networks:
       - ecodelivery-net
 
