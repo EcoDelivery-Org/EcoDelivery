@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import pt.ua.tqs.ecodelivery.dto.PaymentResponse;
 import pt.ua.tqs.ecodelivery.model.Payment;
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 
 /** REST boundary for payments (epic: Admin e Pagamentos). */
 @RestController
@@ -23,13 +24,16 @@ public class PaymentController {
     /** GET /api/payments?courierId= */
     @GetMapping
     public List<PaymentResponse> getPayments(@RequestParam Long courierId) {
+        AuthenticatedUser.requireCourierId(courierId);
         return billingService.findByCourier(courierId).stream().map(this::toResponse).toList();
     }
 
     /** GET /api/payments/{id} */
     @GetMapping("/{id}")
     public PaymentResponse getPayment(@PathVariable Long id) {
-        return toResponse(billingService.getPayment(id));
+        Payment payment = billingService.getPayment(id);
+        AuthenticatedUser.requirePayment(payment);
+        return toResponse(payment);
     }
 
     private PaymentResponse toResponse(Payment p) {

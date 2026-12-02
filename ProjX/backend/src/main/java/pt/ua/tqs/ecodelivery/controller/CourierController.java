@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 import pt.ua.tqs.ecodelivery.dto.CourierRequest;
 import pt.ua.tqs.ecodelivery.dto.CourierResponse;
 import pt.ua.tqs.ecodelivery.model.Courier;
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 import pt.ua.tqs.ecodelivery.service.CourierService;
 
 /** REST boundary for couriers. */
@@ -41,7 +42,9 @@ public class CourierController {
 
     @GetMapping("/{id}")
     public CourierResponse get(@PathVariable Long id) {
-        return toResponse(courierService.get(id));
+        Courier courier = courierService.get(id);
+        AuthenticatedUser.requireCourier(courier);
+        return toResponse(courier);
     }
 
     @PutMapping("/{id}")

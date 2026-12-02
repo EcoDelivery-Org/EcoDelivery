@@ -21,6 +21,13 @@ springdoc:
     path: /swagger-ui.html
 
 ecodelivery:
+  security:
+    enabled: ${ECODELIVERY_SECURITY_ENABLED:false}
+    jwt-secret: ${ECODELIVERY_JWT_SECRET:}
+    access-token-ttl: PT30M
+    bootstrap-admin:
+      email: ${ECODELIVERY_ADMIN_EMAIL:}
+      password: ${ECODELIVERY_ADMIN_PASSWORD:}
   # Loads demo companies, couriers, hubs and bikes when the database is empty
   seed:
     enabled: true

@@ -20,7 +20,11 @@ public record EffectivePolicy(
         int maxActiveReservationsPerCourier,
         int minBatteryLevel,
         boolean customized,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        Integer configuredMaxUsageDurationMinutes,
+        BigDecimal configuredDepositAmount,
+        BigDecimal configuredOvertimeRatePerMinute,
+        Integer configuredMaxActiveReservationsPerCourier) {
 
     /** BR8: a deposit is required when the amount is positive. */
     public boolean isDepositRequired() {

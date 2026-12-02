@@ -84,7 +84,7 @@ public class CompanyPolicyService {
         if (own == null) {
             return new EffectivePolicy(companyId, defaults.getMaxReservationDuration(), defaults.getDepositAmount(),
                     defaults.getOvertimeRatePerMinute(), defaults.getMaxActiveReservationsPerCourier(),
-                    defaults.getMinBatteryLevel(), false, null);
+                    defaults.getMinBatteryLevel(), false, null, null, null, null, null);
         }
         boolean customized = own.getMaxUsageDurationMinutes() != null || own.getDepositAmount() != null
                 || own.getOvertimeRatePerMinute() != null || own.getMaxActiveReservationsPerCourier() != null;
@@ -96,6 +96,7 @@ public class CompanyPolicyService {
                         ? own.getOvertimeRatePerMinute() : defaults.getOvertimeRatePerMinute(),
                 own.getMaxActiveReservationsPerCourier() != null
                         ? own.getMaxActiveReservationsPerCourier() : defaults.getMaxActiveReservationsPerCourier(),
-                defaults.getMinBatteryLevel(), customized, own.getUpdatedAt());
+                defaults.getMinBatteryLevel(), customized, own.getUpdatedAt(), own.getMaxUsageDurationMinutes(),
+                own.getDepositAmount(), own.getOvertimeRatePerMinute(), own.getMaxActiveReservationsPerCourier());
     }
 }

@@ -36,7 +36,9 @@ class CompanyPolicyControllerTest {
 
     private static EffectivePolicy policy(int minutes, boolean customized) {
         return new EffectivePolicy(7L, Duration.ofMinutes(minutes), new BigDecimal("10.00"),
-                new BigDecimal("0.10"), 1, 20, customized, customized ? LocalDateTime.of(2026, 11, 30, 10, 0) : null);
+            new BigDecimal("0.10"), 1, 20, customized,
+            customized ? LocalDateTime.of(2026, 11, 30, 10, 0) : null,
+            customized ? minutes : null, null, null, null);
     }
 
     @Test
@@ -53,6 +55,7 @@ class CompanyPolicyControllerTest {
                 .andExpect(jsonPath("$.maxActiveReservationsPerCourier", is(1)))
                 .andExpect(jsonPath("$.minBatteryLevel", is(20)))
                 .andExpect(jsonPath("$.depositRequired", is(true)))
+                .andExpect(jsonPath("$.configuredMaxUsageDurationMinutes").doesNotExist())
                 .andExpect(jsonPath("$.customized", is(false)));
     }
 
@@ -73,6 +76,7 @@ class CompanyPolicyControllerTest {
                         .content("{\"maxUsageDurationMinutes\":360}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maxUsageDurationMinutes", is(360)))
+                .andExpect(jsonPath("$.configuredMaxUsageDurationMinutes", is(360)))
                 .andExpect(jsonPath("$.customized", is(true)));
         verify(service).updatePolicy(7L, new CompanyPolicyRequest(360, null, null, null));
     }

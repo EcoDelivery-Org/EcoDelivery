@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import pt.ua.tqs.ecodelivery.dto.CompanyPolicyRequest;
 import pt.ua.tqs.ecodelivery.dto.CompanyPolicyResponse;
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 
 /** REST boundary for the usage policies of the institutional clients (US13). */
 @RestController
@@ -25,6 +26,7 @@ public class CompanyPolicyController {
     /** GET /api/companies/{companyId}/policy - the policy in force for the company's couriers */
     @GetMapping
     public CompanyPolicyResponse getPolicy(@PathVariable Long companyId) {
+        AuthenticatedUser.requireCompanyId(companyId);
         return toResponse(service.getPolicy(companyId));
     }
 
@@ -32,18 +34,22 @@ public class CompanyPolicyController {
     @PutMapping
     public CompanyPolicyResponse updatePolicy(@PathVariable Long companyId,
                                               @Valid @RequestBody CompanyPolicyRequest request) {
+        AuthenticatedUser.requireCompanyId(companyId);
         return toResponse(service.updatePolicy(companyId, request));
     }
 
     /** DELETE /api/companies/{companyId}/policy - back to the platform defaults */
     @DeleteMapping
     public CompanyPolicyResponse resetPolicy(@PathVariable Long companyId) {
+        AuthenticatedUser.requireCompanyId(companyId);
         return toResponse(service.resetPolicy(companyId));
     }
 
     private static CompanyPolicyResponse toResponse(EffectivePolicy p) {
         return new CompanyPolicyResponse(p.companyId(), p.maxUsageDuration().toMinutes(), p.depositAmount(),
                 p.isDepositRequired(), p.overtimeRatePerMinute(), p.maxActiveReservationsPerCourier(),
-                p.minBatteryLevel(), p.customized(), p.updatedAt());
+            p.minBatteryLevel(), p.customized(), p.updatedAt(), p.configuredMaxUsageDurationMinutes(),
+            p.configuredDepositAmount(), p.configuredOvertimeRatePerMinute(),
+            p.configuredMaxActiveReservationsPerCourier());
     }
 }

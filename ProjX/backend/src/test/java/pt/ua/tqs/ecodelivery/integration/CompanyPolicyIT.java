@@ -56,11 +56,14 @@ class CompanyPolicyIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maxUsageDurationMinutes", is(360)))
                 .andExpect(jsonPath("$.depositRequired", is(false)))
+                .andExpect(jsonPath("$.configuredMaxUsageDurationMinutes", is(360)))
+                .andExpect(jsonPath("$.configuredDepositAmount", is(0)))
                 .andExpect(jsonPath("$.updatedAt", notNullValue()));
 
         mockMvc.perform(get("/api/companies/" + acme + "/policy"))
                 .andExpect(jsonPath("$.maxUsageDurationMinutes", is(360)))
                 .andExpect(jsonPath("$.overtimeRatePerMinute", is(0.1)))
+                .andExpect(jsonPath("$.configuredOvertimeRatePerMinute").doesNotExist())
                 .andExpect(jsonPath("$.customized", is(true)));
         mockMvc.perform(get("/api/companies/" + other + "/policy"))
                 .andExpect(jsonPath("$.maxUsageDurationMinutes", is(240)))
@@ -73,6 +76,7 @@ class CompanyPolicyIT {
         mockMvc.perform(delete("/api/companies/" + acme + "/policy"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maxUsageDurationMinutes", is(240)))
+                .andExpect(jsonPath("$.configuredMaxUsageDurationMinutes").doesNotExist())
                 .andExpect(jsonPath("$.customized", is(false)));
 
         mockMvc.perform(get("/api/companies/999999/policy")).andExpect(status().isNotFound());

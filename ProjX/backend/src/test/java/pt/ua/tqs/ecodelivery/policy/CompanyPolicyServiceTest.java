@@ -86,6 +86,8 @@ class CompanyPolicyServiceTest {
         assertThat(p.minBatteryLevel()).isEqualTo(20);
         assertThat(p.customized()).isFalse();
         assertThat(p.updatedAt()).isNull();
+        assertThat(p.configuredMaxUsageDurationMinutes()).isNull();
+        assertThat(p.configuredDepositAmount()).isNull();
     }
 
     @Test
@@ -100,6 +102,8 @@ class CompanyPolicyServiceTest {
         assertThat(p.depositAmount()).isEqualByComparingTo("10.00");
         assertThat(p.maxActiveReservationsPerCourier()).isEqualTo(1);
         assertThat(p.customized()).isTrue();
+        assertThat(p.configuredMaxUsageDurationMinutes()).isEqualTo(360);
+        assertThat(p.configuredOvertimeRatePerMinute()).isEqualByComparingTo("0.25");
     }
 
     @Test
