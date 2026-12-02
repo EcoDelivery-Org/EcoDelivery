@@ -102,6 +102,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 }
 .stat-label { font-size: 12px; color: var(--muted); }
 .stat-value { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; }
+.dashboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.dashboard-panel { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.dashboard-tickets { list-style: none; width: 100%; }
+.dashboard-tickets li { padding: 8px 0; border-top: 1px solid var(--border); }
 
 /* ---------- Forms ---------- */
 .form { display: flex; flex-direction: column; gap: 14px; }

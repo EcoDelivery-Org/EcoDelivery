@@ -37,6 +37,18 @@ class BikeRepositoryTest {
     }
 
     @Test
+    void inactiveCountIsSeparateFromLifecycleStatus() {
+        persistBike("EB-A", BikeStatus.AVAILABLE, false, hub);
+        persistBike("EB-B", BikeStatus.MAINTENANCE, false, hub);
+        persistBike("EB-C", BikeStatus.AVAILABLE, true, hub);
+        entityManager.flush();
+
+        assertThat(bikeRepository.countByActiveFalse()).isEqualTo(2);
+        assertThat(bikeRepository.countByStatus(BikeStatus.AVAILABLE)).isEqualTo(2);
+        assertThat(bikeRepository.count()).isEqualTo(3);
+    }
+
+    @Test
     @DisplayName("findByCurrentHubIdAndStatusAndActiveTrue: excludes maintenance, retired and deactivated bikes (US08, BR2)")
     void availabilityQuery_excludesUnbookableBikes_BR2() {
         Bike available = persistBike("EB-OK", BikeStatus.AVAILABLE, true, hub);

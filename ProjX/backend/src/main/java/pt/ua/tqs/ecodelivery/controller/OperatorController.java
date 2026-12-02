@@ -15,6 +15,7 @@ import pt.ua.tqs.ecodelivery.maintenance.MaintenanceService;
 import pt.ua.tqs.ecodelivery.service.BikeService;
 import pt.ua.tqs.ecodelivery.service.HubService;
 import pt.ua.tqs.ecodelivery.service.TelemetryAlertService;
+import pt.ua.tqs.ecodelivery.service.FleetDashboardService;
 
 /** REST boundary for the Operator Dashboard: fleet overview and bike activation (Reserved for US02 & US06). */
 @RestController
@@ -43,7 +44,7 @@ public class OperatorController {
     /** GET /api/operator/fleet-status (Reserved for US06) */
     @GetMapping("/fleet-status")
     public FleetStatusResponse getFleetStatus() {
-        return new FleetStatusResponse(bikeService.countByStatus(), maintenanceService.findOpenTickets().size());
+        return dashboardService.currentStatus();
     }
 
     /** GET /api/operator/tickets/open (Reserved for US03 / US06) */

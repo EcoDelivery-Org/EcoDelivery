@@ -6,6 +6,7 @@ const API_BASE = window.location.protocol === 'file:'
 const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
 const TELEMETRY_REFRESH_MS = 10000;
+const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
   hubs: [], bikes: [], bookableBikes: [], logs: [], reservations: [],
@@ -14,6 +15,8 @@ const state = {
 let refreshTimer = null;
 let telemetryTimer = null;
 let telemetryLoading = false;
+let dashboardTimer = null;
+let dashboardLoading = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -76,9 +79,11 @@ function onLogin(e) {
 function logout() {
   sessionStorage.removeItem(SESSION_KEY);
   clearInterval(refreshTimer);
+  clearInterval(dashboardTimer);
   refreshTimer = null;
   clearInterval(telemetryTimer);
   telemetryTimer = null;
+  dashboardTimer = null;
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
 }
@@ -101,7 +106,15 @@ function enterApp(email) {
 
   showView(location.hash.replace('#', '') || 'overview');
   refreshAll();
-  refreshTimer = setInterval(refreshAll, REFRESH_MS);
+  if ($('view-overview').classList.contains('active')) refreshDashboard();
+  clearInterval(refreshTimer);
+  clearInterval(dashboardTimer);
+  refreshTimer = setInterval(() => {
+    if (!$('view-overview').classList.contains('active') && !document.hidden) refreshAll();
+  }, REFRESH_MS);
+  dashboardTimer = setInterval(() => {
+    if ($('view-overview').classList.contains('active') && !document.hidden) refreshDashboard();
+  }, DASHBOARD_REFRESH_MS);
 }
 
 // ================= Navigation =================
@@ -113,13 +126,17 @@ function setupNavigation() {
     btn.addEventListener('click', () => $(btn.dataset.toggle).classList.toggle('hidden')));
 
   document.querySelectorAll('[data-action="refresh"]').forEach(btn =>
-    btn.addEventListener('click', refreshAll));
+    btn.addEventListener('click', () => { refreshAll(); if ($('view-overview').classList.contains('active')) refreshDashboard(); }));
+
+  document.querySelectorAll('[data-view-link]').forEach(btn =>
+    btn.addEventListener('click', () => showView(btn.dataset.viewLink)));
 
   window.addEventListener('hashchange', () => showView(location.hash.replace('#', '')));
 }
 
 function showView(name) {
   if (!$(`view-${name}`)) name = 'overview';
+  const wasOverview = $('view-overview').classList.contains('active');
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
@@ -129,6 +146,7 @@ function showView(name) {
     loadTelemetryAlerts();
     telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
   }
+  if (name === 'overview' && !wasOverview) refreshDashboard();
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
   if (name === 'hubs' && map.instance) {
@@ -530,15 +548,55 @@ async function loadTelemetryAlerts() {
 }
 
 function renderStats() {
-  // Prefer the server-side fleet overview; fall back to counting the loaded bikes.
-  const server = state.fleet?.bikesByStatus;
-  const count = (status) => server ? (server[status] ?? 0) : state.bikes.filter(b => b.status === status).length;
-  $('statOpenTickets').textContent = state.fleet?.openTickets ?? state.tickets.filter(t => t.status !== 'CLOSED').length;
   $('statHubCount').textContent = state.hubs.length;
   $('statBikeCount').textContent = state.bikes.length;
   $('statAvailableBikes').textContent = state.bookableBikes.length;
   $('statReservedBikes').textContent = count('RESERVED');
   $('statMaintenanceBikes').textContent = count('MAINTENANCE');
+}
+
+// Dashboard requests are independent so one failing section keeps the others usable.
+async function refreshDashboard() {
+  if (dashboardLoading || $('appView').classList.contains('hidden') || document.hidden) return;
+  dashboardLoading = true;
+  const [fleet, tickets] = await Promise.allSettled([
+    api('/operator/fleet-status'), api('/operator/tickets/open')
+  ]);
+  if (fleet.status === 'fulfilled') {
+    const data = fleet.value;
+    const states = data.bikesByStatus || {};
+    const values = {
+      statBikeCount: data.totalVehicles,
+      statAvailableBikes: states.AVAILABLE,
+      statReservedBikes: states.RESERVED,
+      statInUseBikes: states.IN_USE,
+      statMaintenanceBikes: states.MAINTENANCE,
+      statRetiredBikes: states.RETIRED,
+      statInactiveBikes: data.inactiveVehicles,
+      statBookableBikes: data.bookableVehicles,
+      statActiveRentals: data.activeRentals,
+      statOpenTickets: data.openTickets
+    };
+    Object.entries(values).forEach(([id, value]) => { $(id).textContent = value ?? 0; });
+    $('dashboardRentalsEmpty').classList.toggle('hidden', data.activeRentals !== 0);
+    const byStatus = data.ticketsByStatus || {};
+    $('ticketStatusCounts').textContent = `Abertos: ${byStatus.OPEN ?? 0} · Atribuídos: ${byStatus.ASSIGNED ?? 0} · Em curso: ${byStatus.IN_PROGRESS ?? 0}`;
+    $('dashboardFleetStatus').textContent = '';
+  } else {
+    $('dashboardFleetStatus').textContent = 'Não foi possível atualizar os indicadores. A tentar novamente…';
+  }
+  if (tickets.status === 'fulfilled') {
+    const list = tickets.value;
+    $('dashboardTicketsStatus').textContent = list.length ? '' : 'Sem tickets de manutenção pendentes.';
+    $('dashboardTickets').innerHTML = list.slice(0, 5).map(t => {
+      const bike = state.bikes.find(b => b.id === t.bikeId);
+      const deadline = t.slaDeadline ? fmtDateTime(t.slaDeadline) : 'Sem prazo';
+      return `<li><strong>#${esc(t.id)}</strong> · ${esc(bike?.serialNumber || `Bike #${t.bikeId}`)} · ${esc(TICKET_PRIORITY[t.priority]?.label || t.priority)} · ${esc(TICKET_STATUS[t.status]?.label || t.status)}<br><span class="muted">${esc(t.technician || 'Sem técnico')} · ${esc(deadline)}</span></li>`;
+    }).join('');
+  } else {
+    $('dashboardTicketsStatus').textContent = 'Não foi possível atualizar a fila. A tentar novamente…';
+  }
+  dashboardLoading = false;
 }
 
 // ================= Forms =================
