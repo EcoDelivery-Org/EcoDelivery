@@ -52,7 +52,7 @@
         <button class="nav-item" data-view="payments">Pagamentos</button>
         <button class="nav-item" data-view="couriers">Estafetas</button>
         <button class="nav-item" data-view="finder">Encontrar hub</button>
-        <button class="nav-item" data-view="maintenance">Manutenção</button>
+        <button class="nav-item" data-view="technician">Técnico</button>
         <button class="nav-item" data-view="logs">Auditoria</button>
       </nav>
 
@@ -296,6 +296,23 @@
         </div>
       </section>
 
+      <!-- Técnico: execução de ordens de trabalho (US04) -->
+      <section id="view-technician" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Área do técnico</h1>
+            <p class="muted">Tarefas atribuídas, ordenadas por urgência de SLA. Ao concluir, a e-bike volta a ficar disponível se cumprir as condições de operação.</p>
+          </div>
+          <label class="field"><span>Técnico</span><input type="text" id="technicianName" placeholder="O seu nome"></label>
+        </header>
+        <div class="card">
+          <table class="table">
+            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Ações</th></tr></thead>
+            <tbody id="technicianTableBody"><tr><td colspan="5" class="empty">Indique o seu nome para ver as tarefas.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Auditoria -->
       <section id="view-logs" class="view">
         <header class="page-header">
@@ -347,6 +364,20 @@
       <div class="form-actions">
         <button type="button" class="btn" data-close="hubEditDialog">Cancelar</button>
         <button type="submit" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="completeDialog" class="dialog">
+    <form method="dialog" class="form" id="completeForm">
+      <h2>Concluir intervenção</h2>
+      <label class="field"><span>Trabalho realizado</span><input type="text" id="completeResolution" required></label>
+      <label class="field"><span>Peças substituídas</span><input type="text" id="completeParts" placeholder="Opcional"></label>
+      <label class="field"><span>Bateria medida (%)</span><input type="number" id="completeBattery" min="0" max="100" placeholder="Opcional"></label>
+      <label class="field"><span><input type="checkbox" id="completeFault"> Avaria resolvida na e-bike</span></label>
+      <div class="form-actions">
+        <button value="cancel" class="btn" formnovalidate>Cancelar</button>
+        <button value="ok" class="btn btn-primary">Concluir ticket</button>
       </div>
     </form>
   </dialog>

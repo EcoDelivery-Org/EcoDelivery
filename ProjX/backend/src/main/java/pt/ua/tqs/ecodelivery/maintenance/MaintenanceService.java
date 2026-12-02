@@ -1,12 +1,15 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
 import java.time.Clock;
-import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import pt.ua.tqs.ecodelivery.dto.BikeUpdateRequest;
+import pt.ua.tqs.ecodelivery.dto.TicketCompletionRequest;
 import pt.ua.tqs.ecodelivery.dto.TicketRequest;
+import pt.ua.tqs.ecodelivery.policy.PolicyService;
 import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
 import pt.ua.tqs.ecodelivery.model.Bike;
@@ -24,11 +27,14 @@ public class MaintenanceService {
 
     private final MaintenanceTicketRepository ticketRepository;
     private final BikeService bikeService;
+    private final PolicyService policyService;
     private final Clock clock;
 
-    public MaintenanceService(MaintenanceTicketRepository ticketRepository, BikeService bikeService, Clock clock) {
+    public MaintenanceService(MaintenanceTicketRepository ticketRepository, BikeService bikeService,
+                              PolicyService policyService, Clock clock) {
         this.ticketRepository = ticketRepository;
         this.bikeService = bikeService;
+        this.policyService = policyService;
         this.clock = clock;
     }
 
@@ -95,27 +101,113 @@ public class MaintenanceService {
         return ticketRepository.save(ticket);
     }
 
-    /** Closes a ticket: the bike becomes AVAILABLE again (US04, not implemented yet). */
+    /** US04: the assigned technician starts working on a ticket (ASSIGNED -> IN_PROGRESS). */
     @Transactional
-    public MaintenanceTicket closeTicket(Long ticketId, String resolution) {
-        if (resolution == null || resolution.isBlank()) {
-            throw new IllegalArgumentException("Resolution must not be empty");
+    public MaintenanceTicket startWork(Long ticketId, String technician) {
+        if (technician == null || technician.isBlank()) {
+            throw new IllegalArgumentException("Technician must not be empty");
         }
         MaintenanceTicket ticket = getTicket(ticketId);
         if (ticket.getStatus() == TicketStatus.CLOSED) {
             throw new BusinessRuleException("Ticket " + ticketId + " is already closed");
         }
+        if (ticket.getStatus() == TicketStatus.IN_PROGRESS) {
+            throw new BusinessRuleException("Ticket " + ticketId + " is already in progress");
+        }
+        requireAssignedTechnician(ticket, technician);
+        ticket.setTechnician(technician.trim());
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+        ticket.setStartedAt(LocalDateTime.now(clock));
+        return ticketRepository.save(ticket);
+    }
+
+    /**
+     * US04 / BR6: the technician records the intervention and completes the ticket. The bike goes back
+     * to AVAILABLE only if nothing else blocks it: no other unresolved ticket, no active fault, the
+     * bike is active and its battery meets the minimum level. Otherwise it stays in MAINTENANCE and the
+     * outstanding blockers are reported.
+     */
+    @Transactional
+    public TicketCompletion completeTicket(Long ticketId, TicketCompletionRequest request) {
+        if (request == null || request.technician() == null || request.technician().isBlank()) {
+            throw new IllegalArgumentException("Technician must not be empty");
+        }
+        return complete(ticketId, request.technician(), request.resolution(), request.partsReplaced(),
+                request.batteryLevel(), Boolean.TRUE.equals(request.faultResolved()));
+    }
+
+    /** Closes a ticket without technician details (operator shortcut); BR6 still decides the bike's fate. */
+    @Transactional
+    public MaintenanceTicket closeTicket(Long ticketId, String resolution) {
+        return complete(ticketId, null, resolution, null, null, false).ticket();
+    }
+
+    private TicketCompletion complete(Long ticketId, String technician, String resolution, String partsReplaced,
+                                      Integer batteryLevel, boolean faultResolved) {
+        if (resolution == null || resolution.isBlank()) {
+            throw new IllegalArgumentException("Resolution must not be empty");
+        }
+        if (batteryLevel != null && (batteryLevel < 0 || batteryLevel > 100)) {
+            throw new IllegalArgumentException("Battery level must be between 0 and 100");
+        }
+        MaintenanceTicket ticket = getTicket(ticketId);
+        if (ticket.getStatus() == TicketStatus.CLOSED) {
+            throw new BusinessRuleException("Ticket " + ticketId + " is already closed");
+        }
+        if (technician != null) {
+            requireAssignedTechnician(ticket, technician);
+            ticket.setTechnician(technician.trim());
+        }
+
+        Long bikeId = ticket.getBike().getId();
+        if (batteryLevel != null) {
+            bikeService.updateBike(bikeId, new BikeUpdateRequest(null, null, batteryLevel));
+        }
+        if (faultResolved) {
+            bikeService.clearFault(bikeId);
+        }
+
         ticket.setStatus(TicketStatus.CLOSED);
         ticket.setResolution(resolution.trim());
+        if (partsReplaced != null && !partsReplaced.isBlank()) {
+            ticket.setPartsReplaced(partsReplaced.trim());
+        }
         ticket.setClosedAt(LocalDateTime.now(clock));
         MaintenanceTicket saved = ticketRepository.save(ticket);
 
-        Bike bike = saved.getBike();
-        boolean otherOpen = ticketRepository.existsByBikeIdAndStatusNot(bike.getId(), TicketStatus.CLOSED);
-        if (!otherOpen && bike.getStatus() == BikeStatus.MAINTENANCE) {
-            bikeService.changeStatus(bike.getId(), BikeStatus.AVAILABLE);
+        Bike bike = bikeService.getBike(bikeId);
+        List<String> blockers = returnToServiceBlockers(bike);
+        boolean returned = false;
+        if (bike.getStatus() == BikeStatus.MAINTENANCE && blockers.isEmpty()) {
+            bike = bikeService.changeStatus(bikeId, BikeStatus.AVAILABLE);
+            returned = true;
         }
-        return saved;
+        return new TicketCompletion(saved, bike, returned, blockers);
+    }
+
+    /** BR6: what still prevents a bike from returning to service after a completed ticket. */
+    List<String> returnToServiceBlockers(Bike bike) {
+        List<String> blockers = new ArrayList<>();
+        if (ticketRepository.existsByBikeIdAndStatusNot(bike.getId(), TicketStatus.CLOSED)) {
+            blockers.add("Bike has other unresolved maintenance tickets");
+        }
+        if (bike.isFault()) {
+            blockers.add("Bike still reports an unresolved fault");
+        }
+        if (!bike.isActive()) {
+            blockers.add("Bike is administratively deactivated");
+        }
+        if (!policyService.isBatterySufficient(bike.getBatteryLevel())) {
+            blockers.add("Battery level " + bike.getBatteryLevel() + "% is below the minimum required");
+        }
+        return blockers;
+    }
+
+    private void requireAssignedTechnician(MaintenanceTicket ticket, String technician) {
+        String assigned = ticket.getTechnician();
+        if (assigned != null && !assigned.isBlank() && !assigned.equalsIgnoreCase(technician.trim())) {
+            throw new BusinessRuleException("Ticket " + ticket.getId() + " is assigned to " + assigned);
+        }
     }
 
     public MaintenanceTicket getTicket(Long ticketId) {
