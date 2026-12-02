@@ -7,6 +7,7 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
 import pt.ua.tqs.ecodelivery.model.PaymentStatus;
@@ -15,6 +16,8 @@ import org.springframework.stereotype.Service;
 import pt.ua.tqs.ecodelivery.model.Payment;
 import pt.ua.tqs.ecodelivery.model.Reservation;
 import pt.ua.tqs.ecodelivery.policy.PolicyService;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort;
+import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort.GatewayResult;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 
 /** Business logic for deposits, overtime charges and refunds. */
@@ -23,15 +26,37 @@ public class BillingService {
 
     private final PaymentRepository paymentRepository;
     private final PolicyService policyService;
+    private final PaymentGatewayPort gateway;
     private final Clock clock;
 
-    public BillingService(PaymentRepository paymentRepository, PolicyService policyService, Clock clock) {
+    @Autowired
+    public BillingService(PaymentRepository paymentRepository, PolicyService policyService,
+                          PaymentGatewayPort gateway, Clock clock) {
         this.paymentRepository = paymentRepository;
         this.policyService = policyService;
+        this.gateway = gateway;
         this.clock = clock;
     }
 
-    /** BR8: charges the security deposit. The gateway is simulated and always accepts. */
+    /** Backwards-compatible constructor that uses a gateway which approves everything. */
+    public BillingService(PaymentRepository paymentRepository, PolicyService policyService, Clock clock) {
+        this(paymentRepository, policyService, new PaymentGatewayPort() {
+            @Override
+            public GatewayResult charge(Long courierId, BigDecimal amount) {
+                return GatewayResult.approved("SIM-" + UUID.randomUUID());
+            }
+
+            @Override
+            public GatewayResult refund(String originalReference, BigDecimal amount) {
+                return GatewayResult.approved("SIM-" + UUID.randomUUID());
+            }
+        }, clock);
+    }
+
+    /**
+     * BR8: charges the security deposit through the gateway. A declined charge is recorded with
+     * status {@code FAILED} so callers can refuse the release of the bike.
+     */
     @Transactional
     public Payment chargeDeposit(Reservation reservation) {
         return record(reservation, PaymentType.DEPOSIT, policyService.getDepositAmount());
@@ -43,7 +68,8 @@ public class BillingService {
         return paymentRepository
                 .findByReservationIdAndTypeAndStatus(reservation.getId(), PaymentType.DEPOSIT, PaymentStatus.SUCCEEDED)
                 .stream().findFirst()
-                .map(deposit -> record(reservation, PaymentType.REFUND, deposit.getAmount()))
+                .map(deposit -> record(reservation, PaymentType.REFUND, deposit.getAmount(),
+                        gateway.refund(deposit.getGatewayReference(), deposit.getAmount())))
                 .orElse(null);
     }
 
@@ -82,13 +108,18 @@ public class BillingService {
     }
 
     private Payment record(Reservation reservation, PaymentType type, BigDecimal amount) {
+        Long courierId = reservation.getCourier() != null ? reservation.getCourier().getId() : null;
+        return record(reservation, type, amount, gateway.charge(courierId, amount));
+    }
+
+    private Payment record(Reservation reservation, PaymentType type, BigDecimal amount, GatewayResult result) {
         Payment payment = new Payment();
         payment.setReservation(reservation);
         payment.setCourier(reservation.getCourier());
         payment.setType(type);
         payment.setAmount(amount);
-        payment.setStatus(PaymentStatus.SUCCEEDED);
-        payment.setGatewayReference("SIM-" + UUID.randomUUID());
+        payment.setStatus(result.approved() ? PaymentStatus.SUCCEEDED : PaymentStatus.FAILED);
+        payment.setGatewayReference(result.reference());
         payment.setCreatedAt(LocalDateTime.now(clock));
         return paymentRepository.save(payment);
     }

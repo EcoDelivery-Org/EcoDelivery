@@ -198,6 +198,19 @@ public class BikeService {
         return bikeRepository.save(bike);
     }
 
+    /** Clears the fault flag after a technician repaired the bike (US04). */
+    @Transactional
+    public Bike clearFault(Long bikeId) {
+        Bike bike = getBike(bikeId);
+        if (!bike.isFault()) {
+            return bike;
+        }
+        bike.setFault(false);
+        Bike saved = bikeRepository.save(bike);
+        recordEvent(saved, BikeEventType.FAULT_CLEARED, "Fault cleared after maintenance");
+        return saved;
+    }
+
     /** Activates a bike, making it part of the operating fleet (US02). */
     @Transactional
     public Bike activate(Long bikeId) {

@@ -36,6 +36,7 @@ const RESERVATION_STATUS = {
 const TICKET_STATUS = {
   OPEN:     { label: 'Aberto',    cls: 'badge-warning' },
   ASSIGNED: { label: 'Atribuído', cls: 'badge-info' },
+  IN_PROGRESS: { label: 'Em curso', cls: 'badge-info' },
   CLOSED:   { label: 'Fechado',   cls: 'badge-success' }
 };
 
@@ -93,6 +94,7 @@ function enterApp(email) {
     setupNavigation();
     setupForms();
     setupTableActions();
+    setupTechnician();
     initHubMap();
     appInitialised = true;
   }
@@ -152,13 +154,15 @@ async function refreshAll() {
   // Couriers first: the reservation and payment lists depend on the selected courier.
   await Promise.all([loadCouriers(), loadCompanies()]);
   await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(),
-                     loadTickets(), loadFleet(), loadPayments()]);
+                     loadTickets(), loadPayments()]);
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes and couriers
-  renderTickets();
+  renderTickets();        // depends on bikes
+  renderTicketBikeSelect();
   renderPayments();
   renderCouriers();
   renderStats();
+  renderTechnician();
 }
 
 async function safeLoad(fn, label) {
@@ -407,6 +411,62 @@ function renderReservations() {
   }).join('');
 }
 
+// ================= Maintenance tickets (US03/US04) =================
+const DEFECT_LABEL = {
+  BATTERY: 'Bateria', SENSOR: 'Sensor', BRAKES: 'Travões', TIRES: 'Pneus',
+  FRAME: 'Quadro', ELECTRONICS: 'Eletrónica', OTHER: 'Outro'
+};
+
+const PRIORITY_LABEL = { HIGH: 'Alta', MEDIUM: 'Média', LOW: 'Baixa' };
+
+// With a technician filled in, the backend returns that technician's queue (most urgent SLA first).
+function loadTickets() {
+  return safeLoad(async () => {
+    const technician = $('ticketTechnicianFilter').value.trim();
+    state.tickets = await api(technician
+      ? `/maintenance/tickets?technician=${encodeURIComponent(technician)}`
+      : '/maintenance/tickets');
+  }, 'tickets');
+}
+
+function renderTickets() {
+  const tbody = $('ticketsTableBody');
+  if (!state.tickets.length) return setEmpty(tbody, 5, 'Sem tickets de manutenção.');
+
+  const now = new Date();
+  tbody.innerHTML = state.tickets.map(t => {
+    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
+    const bike = state.bikes.find(b => b.id === t.bikeId);
+    const deadline = t.slaDeadline ? new Date(t.slaDeadline) : null;
+    const overdue = deadline && t.status !== 'CLOSED' && deadline < now;
+    const technician = t.status === 'CLOSED'
+      ? esc(t.technician || '—')
+      : `<div class="inline-assign">
+           <input type="text" class="select-sm" data-assign-input="${t.id}" value="${esc(t.technician || '')}" placeholder="Técnico">
+           <button class="btn btn-sm" data-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
+         </div>`;
+    return `
+      <tr>
+        <td><strong>#${t.id}</strong> ${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}<div class="sub">${esc(t.description)}</div></td>
+        <td>${DEFECT_LABEL[t.defectCategory] || '—'}<div class="sub">Prioridade ${PRIORITY_LABEL[t.priority] || t.priority}</div></td>
+        <td class="${overdue ? 'low' : ''}">${deadline ? deadline.toLocaleString('pt-PT') : '—'}${overdue ? ' (em atraso)' : ''}</td>
+        <td><span class="badge ${st.cls}">${st.label}</span></td>
+        <td>${technician}</td>
+      </tr>`;
+  }).join('');
+}
+
+function renderTicketBikeSelect() {
+  const select = $('ticketBike');
+  const current = select.value;
+  const candidates = state.bikes.filter(b => b.status !== 'RETIRED');
+  select.innerHTML = '<option value="">Selecione…</option>' + candidates.map(b => {
+    const st = BIKE_STATUS[b.status] || { label: b.status };
+    return `<option value="${b.id}">${esc(b.serialNumber)} · ${esc(b.model)} (${st.label})</option>`;
+  }).join('');
+  if (candidates.some(b => String(b.id) === current)) select.value = current;
+}
+
 // ================= Logs =================
 function loadLogs() {
   return safeLoad(async () => {
@@ -523,6 +583,26 @@ function setupForms() {
     toast(`Reserva #${data.id} criada. A e-bike fica bloqueada 15 minutos.`, 'success');
   }, { reset: false });
 
+  handleForm('createTicketForm', async () => {
+    const hours = parseInt($('ticketTargetHours').value, 10);
+    const payload = {
+      bikeId: parseInt($('ticketBike').value, 10),
+      description: $('ticketDescription').value.trim(),
+      priority: $('ticketPriority').value,
+      defectCategory: $('ticketCategory').value,
+      targetResolutionHours: Number.isNaN(hours) ? null : hours,
+      technician: $('ticketTechnician').value.trim() || null
+    };
+    const ticket = await api('/maintenance/tickets', { method: 'POST', body: JSON.stringify(payload) });
+    toast(`Ticket #${ticket.id} criado. A e-bike passou a manutenção.`, 'success');
+    $('ticketFormCard').classList.add('hidden');
+  });
+
+  $('ticketTechnicianFilter').addEventListener('input', async () => {
+    await loadTickets();
+    renderTickets();
+  });
+
   $('hubSearchForm').addEventListener('submit', searchHubs);
 
   $('immediateUseBtn').addEventListener('click', () => runAction(async () => {
@@ -533,16 +613,6 @@ function setupForms() {
     toast(`Sessão #${data.id} iniciada.`, 'success');
   }));
 
-  handleForm('createTicketForm', async () => {
-    const payload = {
-      bikeId: parseInt($('ticketBikeId').value, 10),
-      description: $('ticketDescription').value.trim(),
-      priority: $('ticketPriority').value
-    };
-    const t = await api('/maintenance/tickets', { method: 'POST', body: JSON.stringify(payload) });
-    toast(`Ticket #${t.id} aberto. A e-bike passou a manutenção.`, 'success');
-  });
-  $('ticketStatusFilter').addEventListener('change', renderTickets);
 
   handleForm('createCompanyForm', async () => {
     const c = await api('/companies', { method: 'POST', body: JSON.stringify({ name: $('companyName').value.trim() }) });
@@ -613,26 +683,6 @@ function setupForms() {
     renderReservations();
   });
 
-  // US10 (path B): start using the selected e-bike now, without a prior reservation.
-  $('startImmediateBtn').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const courierId = parseInt($('reservationCourierId').value, 10);
-    const bikeId = parseInt($('reservationBikeId').value, 10);
-    if (Number.isNaN(courierId) || Number.isNaN(bikeId)) {
-      toast('Indique o estafeta e selecione uma e-bike.', 'error');
-      return;
-    }
-    btn.disabled = true;
-    await runAction(async () => {
-      const data = await api('/reservations/immediate', {
-        method: 'POST',
-        body: JSON.stringify({ courierId, bikeId })
-      });
-      toast(`Utilização #${data.id} iniciada.`, 'success');
-    });
-    btn.disabled = false;
-  });
-
   $('expireHoldsBtn').addEventListener('click', () => runAction(async () => {
     const expired = await api('/reservations/expire', { method: 'POST' });
     toast(expired.length ? `${expired.length} reserva(s) expirada(s).` : 'Nenhuma reserva expirada.');
@@ -667,17 +717,106 @@ async function runAction(fn) {
   }
 }
 
+// ================= Technician workspace (US04) =================
+function technicianName() {
+  return $('technicianName').value.trim();
+}
+
+async function renderTechnician() {
+  const tbody = $('technicianTableBody');
+  const name = technicianName();
+  if (!name) return setEmpty(tbody, 5, 'Indique o seu nome para ver as tarefas.');
+  let tickets;
+  try {
+    tickets = await api(`/maintenance/tickets?technician=${encodeURIComponent(name)}`);
+  } catch (err) {
+    return toast(err.message, 'error');
+  }
+  tickets = tickets.filter(t => t.status !== 'CLOSED');   // backend order: most urgent SLA first
+  if (!tickets.length) return setEmpty(tbody, 5, 'Sem tarefas atribuídas.');
+  const now = new Date();
+  tbody.innerHTML = tickets.map(t => {
+    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
+    const bike = state.bikes.find(b => b.id === t.bikeId);
+    const deadline = t.slaDeadline ? new Date(t.slaDeadline) : null;
+    const overdue = deadline && deadline < now;
+    const start = t.status === 'ASSIGNED'
+      ? `<button class="btn btn-sm" data-tech-start="${t.id}">Iniciar</button>` : '';
+    return `
+      <tr>
+        <td><strong>#${t.id}</strong> ${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}<div class="sub">${esc(t.description)}</div></td>
+        <td>${DEFECT_LABEL[t.defectCategory] || '—'}<div class="sub">Prioridade ${PRIORITY_LABEL[t.priority] || t.priority}</div></td>
+        <td class="${overdue ? 'low' : ''}">${deadline ? deadline.toLocaleString('pt-PT') : '—'}${overdue ? ' (em atraso)' : ''}</td>
+        <td><span class="badge ${st.cls}">${st.label}</span></td>
+        <td>${start} <button class="btn btn-sm btn-primary" data-tech-complete="${t.id}">Concluir</button></td>
+      </tr>`;
+  }).join('');
+}
+
+function askCompletion() {
+  const dialog = $('completeDialog');
+  $('completeForm').reset();
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue !== 'ok') return resolve(null);
+      const battery = parseInt($('completeBattery').value, 10);
+      resolve({
+        resolution: $('completeResolution').value.trim(),
+        partsReplaced: $('completeParts').value.trim() || null,
+        batteryLevel: Number.isNaN(battery) ? null : battery,
+        faultResolved: $('completeFault').checked
+      });
+    }, { once: true });
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+
+function setupTechnician() {
+  $('technicianName').value = localStorage.getItem('technicianName') || '';
+  $('technicianName').addEventListener('change', () => {
+    localStorage.setItem('technicianName', technicianName());
+    renderTechnician();
+  });
+  $('technicianTableBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const technician = technicianName();
+    if (btn.dataset.techStart) {
+      runAction(async () => {
+        await api(`/maintenance/tickets/${btn.dataset.techStart}/start?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
+        toast('Intervenção iniciada.', 'success');
+      });
+    } else if (btn.dataset.techComplete) {
+      const report = await askCompletion();
+      if (!report) return;
+      runAction(async () => {
+        const result = await api(`/maintenance/tickets/${btn.dataset.techComplete}/complete`, {
+          method: 'POST',
+          body: JSON.stringify({ technician, ...report })
+        });
+        if (result.returnedToService) {
+          toast('Ticket concluído. A e-bike voltou a estar disponível.', 'success');
+        } else {
+          toast(`Ticket concluído, mas a e-bike continua em manutenção: ${result.blockers.join('; ')}`, 'error');
+        }
+      });
+    }
+  });
+}
+
 // ================= Table actions (event delegation) =================
 function setupTableActions() {
   $('telemetryAlertsBody').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-alert-ticket]');
     if (!btn) return;
-    renderTickets();
-    if (![...$('ticketBikeId').options].some(o => o.value === btn.dataset.alertTicket)) {
+    renderTicketBikeSelect();
+    if (![...$('ticketBike').options].some(o => o.value === btn.dataset.alertTicket)) {
       toast('Esta e-bike não está disponível para abrir um ticket.', 'error');
       return;
     }
-    $('ticketBikeId').value = btn.dataset.alertTicket;
+    $('ticketBike').value = btn.dataset.alertTicket;
+    $('ticketFormCard').classList.remove('hidden');
     showView('maintenance');
     $('ticketDescription').focus();
   });
@@ -704,7 +843,8 @@ function setupTableActions() {
     if (btn.dataset.bikeEdit) {
       openBikeEdit(Number(btn.dataset.bikeEdit));
     } else if (btn.dataset.bikeTicket) {
-      $('ticketBikeId').value = btn.dataset.bikeTicket;
+      $('ticketFormCard').classList.remove('hidden');
+      $('ticketBike').value = btn.dataset.bikeTicket;
       showView('maintenance');
       $('ticketDescription').focus();
     } else if (btn.dataset.bikeStatus) {
@@ -764,12 +904,15 @@ function setupTableActions() {
     }
   });
 
-  $('companiesTableBody').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-company-delete]');
-    if (!btn || !confirm('Apagar esta empresa?')) return;
+  $('ticketsTableBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-assign]');
+    if (!btn) return;
+    const id = btn.dataset.assign;
+    const technician = document.querySelector(`[data-assign-input="${id}"]`).value.trim();
+    if (!technician) return toast('Indique o técnico.', 'error');
     runAction(async () => {
-      await api(`/companies/${btn.dataset.companyDelete}`, { method: 'DELETE' });
-      toast('Empresa apagada.', 'success');
+      await api(`/maintenance/tickets/${id}/assign?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
+      toast(`Ticket #${id} atribuído a ${technician}.`, 'success');
     });
   });
 
@@ -866,51 +1009,6 @@ function renderCouriers() {
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
       <td class="actions"><button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button></td>
     </tr>`).join('');
-}
-
-// ================= Maintenance tickets =================
-function loadTickets() {
-  return safeLoad(async () => { state.tickets = await api('/maintenance/tickets'); }, 'tickets');
-}
-
-function loadFleet() {
-  return safeLoad(async () => { state.fleet = await api('/operator/fleet-status'); }, 'estado da frota');
-}
-
-function renderTickets() {
-  fillSelect('ticketBikeId', '<option value="">Selecione…</option>' +
-    state.bikes.filter(b => b.status !== 'RETIRED').map(b =>
-      `<option value="${b.id}">${esc(b.serialNumber)} · ${esc(b.model)}</option>`).join(''));
-
-  const filter = $('ticketStatusFilter').value;
-  const tickets = (filter ? state.tickets.filter(t => t.status === filter) : state.tickets)
-    .slice().sort((a, b) => String(b.openedAt).localeCompare(String(a.openedAt)));
-  const tbody = $('ticketsTableBody');
-  if (!tickets.length) return setEmpty(tbody, 7, 'Sem tickets.');
-
-  const now = Date.now();
-  tbody.innerHTML = tickets.map(t => {
-    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
-    const pr = TICKET_PRIORITY[t.priority] || { label: t.priority, cls: '' };
-    const bike = state.bikes.find(b => b.id === t.bikeId);
-    const overdue = t.status !== 'CLOSED' && t.slaDeadline && new Date(t.slaDeadline).getTime() < now;
-    let actions = '';
-    if (t.status !== 'CLOSED') {
-      actions = `<button class="btn btn-sm" data-ticket-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
-        <button class="btn btn-sm btn-primary" data-ticket-close="${t.id}">Fechar</button>`;
-    }
-    const sub = t.status === 'CLOSED' ? esc(t.resolution || '') : (t.technician ? `Técnico: ${esc(t.technician)}` : '');
-    return `
-      <tr>
-        <td>#${t.id}</td>
-        <td>${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}</td>
-        <td>${esc(t.description)}<div class="sub">${sub}</div></td>
-        <td><span class="badge ${pr.cls}">${pr.label}</span></td>
-        <td><span class="badge ${st.cls}">${st.label}</span></td>
-        <td class="${overdue ? 'overdue' : ''}">${fmtDateTime(t.slaDeadline)}${overdue ? '<div class="sub overdue">SLA ultrapassado</div>' : ''}</td>
-        <td class="actions">${actions}</td>
-      </tr>`;
-  }).join('');
 }
 
 // ================= Payments =================
