@@ -10,6 +10,14 @@ import pt.ua.tqs.ecodelivery.model.Bike;
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
 import pt.ua.tqs.ecodelivery.service.BikeService;
 import pt.ua.tqs.ecodelivery.service.HubService;
+import pt.ua.tqs.ecodelivery.service.FleetDashboardService;
+import pt.ua.tqs.ecodelivery.dto.FleetStatusResponse;
+import pt.ua.tqs.ecodelivery.model.TicketStatus;
+import pt.ua.tqs.ecodelivery.model.TicketPriority;
+import pt.ua.tqs.ecodelivery.model.MaintenanceTicket;
+import java.util.Map;
+import java.util.List;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import static org.hamcrest.Matchers.is;
 import static org.mockito.Mockito.when;
@@ -23,6 +31,46 @@ class OperatorControllerTest {
     @MockitoBean private BikeService bikeService;
     @MockitoBean private HubService hubService;
     @MockitoBean private MaintenanceService maintenanceService;
+    @MockitoBean private FleetDashboardService dashboardService;
+
+    @Test
+    void fleetStatusReturnsPersistedAggregates() throws Exception {
+        when(dashboardService.currentStatus()).thenReturn(new FleetStatusResponse(
+                Map.of(BikeStatus.AVAILABLE, 2L, BikeStatus.IN_USE, 1L), 0, 3, 1, 1, 1,
+                Map.of(TicketStatus.OPEN, 0L)));
+        mockMvc.perform(get("/api/operator/fleet-status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVehicles", is(3)))
+                .andExpect(jsonPath("$.activeRentals", is(1)))
+                .andExpect(jsonPath("$.inactiveVehicles", is(1)))
+                .andExpect(jsonPath("$.bikesByStatus.AVAILABLE", is(2)));
+    }
+
+    @Test
+    void openTicketsReturnsEmptyList() throws Exception {
+        when(maintenanceService.findOpenTickets()).thenReturn(List.of());
+        mockMvc.perform(get("/api/operator/tickets/open"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()", is(0)));
+    }
+
+    @Test
+    void openTicketsPreservePriorityStatusAndOptionalFields() throws Exception {
+        Bike bike = new Bike("EB-1", "Cargo", 60, 80, BikeStatus.MAINTENANCE, true, null);
+        bike.setId(7L);
+        MaintenanceTicket ticket = new MaintenanceTicket();
+        ticket.setBike(bike);
+        ticket.setStatus(TicketStatus.OPEN);
+        ticket.setPriority(TicketPriority.HIGH);
+        when(maintenanceService.findOpenTickets()).thenReturn(List.of(ticket));
+
+        mockMvc.perform(get("/api/operator/tickets/open"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].bikeId", is(7)))
+                .andExpect(jsonPath("$[0].status", is("OPEN")))
+                .andExpect(jsonPath("$[0].priority", is("HIGH")))
+                .andExpect(jsonPath("$[0].technician").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$[0].slaDeadline").value(org.hamcrest.Matchers.nullValue()));
+    }
 
     @Test
     void activationReturnsUpdatedBike() throws Exception {

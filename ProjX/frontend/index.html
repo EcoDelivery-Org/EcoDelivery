@@ -71,18 +71,45 @@
         <header class="page-header">
           <div>
             <h1>Visão geral</h1>
-            <p class="muted">Estado atual da frota.</p>
+            <p class="muted">Estado operacional da frota · atualização automática a cada 10 segundos.</p>
           </div>
           <button class="btn" data-action="refresh">Atualizar</button>
         </header>
 
-        <div class="stats">
+        <h2>Frota</h2>
+        <p id="dashboardFleetStatus" class="muted" role="status">A carregar indicadores da frota…</p>
+        <div class="stats" aria-label="Indicadores da frota">
           <div class="stat"><span class="stat-label">Hubs</span><span class="stat-value" id="statHubCount">0</span></div>
-          <div class="stat"><span class="stat-label">E-Bikes</span><span class="stat-value" id="statBikeCount">0</span></div>
-          <div class="stat"><span class="stat-label">Disponíveis</span><span class="stat-value" id="statAvailableBikes">0</span></div>
-          <div class="stat"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">0</span></div>
-          <div class="stat"><span class="stat-label">Em manutenção</span><span class="stat-value" id="statMaintenanceBikes">0</span></div>
-          <div class="stat"><span class="stat-label">Tickets abertos</span><span class="stat-value" id="statOpenTickets">0</span></div>
+          <div class="stat"><span class="stat-label">Total de veículos</span><span class="stat-value" id="statBikeCount">—</span></div>
+          <div class="stat"><span class="stat-label">Disponíveis</span><span class="stat-value" id="statAvailableBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Em uso</span><span class="stat-value" id="statInUseBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Em manutenção</span><span class="stat-value" id="statMaintenanceBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Retiradas</span><span class="stat-value" id="statRetiredBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Inativas</span><span class="stat-value" id="statInactiveBikes">—</span></div>
+          <div class="stat"><span class="stat-label">Reserváveis agora</span><span class="stat-value" id="statBookableBikes">—</span></div>
+        </div>
+
+        <div class="dashboard-grid">
+          <div class="card dashboard-panel">
+            <h2>Alugueres ativos</h2>
+            <strong class="stat-value" id="statActiveRentals">—</strong>
+            <p class="muted">Sessões de utilização em curso; distinto das bicicletas no estado “Em uso”.</p>
+            <p id="dashboardRentalsEmpty" class="muted hidden">Sem alugueres ativos.</p>
+          </div>
+          <div class="card dashboard-panel">
+            <h2>Fila de manutenção</h2>
+            <strong class="stat-value" id="statOpenTickets">—</strong>
+            <p class="muted" id="ticketStatusCounts">A carregar…</p>
+            <p id="dashboardTicketsStatus" class="muted" role="status">A carregar tickets…</p>
+            <ul id="dashboardTickets" class="dashboard-tickets"></ul>
+            <button type="button" class="link" data-view-link="maintenance">Ver manutenção</button>
+          </div>
+        </div>
+
+        <div class="card dashboard-panel">
+          <h2>Alertas de telemetria</h2>
+          <p class="muted">Alertas de telemetria ainda não disponíveis.</p>
         </div>
 
         <div class="card">

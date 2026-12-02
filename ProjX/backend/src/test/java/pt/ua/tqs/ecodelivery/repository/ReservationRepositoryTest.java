@@ -95,6 +95,18 @@ class ReservationRepositoryTest {
         return DAY.plusHours(Long.parseLong(parts[0])).plusMinutes(Long.parseLong(parts[1]));
     }
 
+    @Test
+    void activeRentalCountIncludesOnlyInUseSessions() {
+        assertEquals(0, reservationRepository.countByStatus(ReservationStatus.IN_USE));
+        persistReservation(bike, 8, 9, ReservationStatus.RESERVED);
+        persistReservation(bike, 9, 10, ReservationStatus.COMPLETED);
+        persistReservation(bike, 10, 11, ReservationStatus.CANCELLED);
+        persistReservation(bike, 11, 12, ReservationStatus.EXPIRED);
+        persistReservation(bike, 12, 13, ReservationStatus.IN_USE);
+
+        assertEquals(1, reservationRepository.countByStatus(ReservationStatus.IN_USE));
+    }
+
     // ---------------------------------------------------------------- BR3: overlap
 
     @ParameterizedTest(name = "[{0}, {1}] against [12:00, 14:00] -> conflict: {2}")

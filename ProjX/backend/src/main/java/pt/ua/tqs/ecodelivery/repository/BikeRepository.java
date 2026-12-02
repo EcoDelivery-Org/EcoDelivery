@@ -26,4 +26,5 @@ public interface BikeRepository extends JpaRepository<Bike, Long> {
     List<Bike> findByCurrentHubIdAndStatusAndActiveTrue(Long hubId, BikeStatus status);
     long countByCurrentHubId(Long hubId);
     long countByStatus(BikeStatus status);
+    long countByActiveFalse();
 }
