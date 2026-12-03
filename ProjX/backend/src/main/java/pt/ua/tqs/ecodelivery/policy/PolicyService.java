@@ -23,6 +23,7 @@ public class PolicyService {
     private final int maxActiveReservationsPerCourier;
     private final Duration startWindowTolerance;
     private final Duration holdDuration;
+    private final BigDecimal maxOwedAmount;
 
     @Autowired
     public PolicyService(@Value("${ecodelivery.policy.min-battery-level}") int minBatteryLevel,
@@ -31,7 +32,8 @@ public class PolicyService {
                          @Value("${ecodelivery.policy.overtime-rate-per-minute}") BigDecimal overtimeRatePerMinute,
                          @Value("${ecodelivery.policy.max-active-reservations-per-courier}") int maxActiveReservationsPerCourier,
                          @Value("${ecodelivery.policy.start-window}") Duration startWindowTolerance,
-                         @Value("${ecodelivery.policy.hold-duration:PT15M}") Duration holdDuration) {
+                         @Value("${ecodelivery.policy.hold-duration:PT15M}") Duration holdDuration,
+                         @Value("${ecodelivery.policy.max-owed-amount:10.00}") BigDecimal maxOwedAmount) {
         this.minBatteryLevel = minBatteryLevel;
         this.maxReservationDuration = maxReservationDuration;
         this.depositAmount = depositAmount;
@@ -39,6 +41,14 @@ public class PolicyService {
         this.maxActiveReservationsPerCourier = maxActiveReservationsPerCourier;
         this.startWindowTolerance = startWindowTolerance;
         this.holdDuration = holdDuration;
+        this.maxOwedAmount = maxOwedAmount;
+    }
+
+    public PolicyService(int minBatteryLevel, Duration maxReservationDuration, BigDecimal depositAmount,
+                         BigDecimal overtimeRatePerMinute, int maxActiveReservationsPerCourier,
+                         Duration startWindowTolerance, Duration holdDuration) {
+        this(minBatteryLevel, maxReservationDuration, depositAmount, overtimeRatePerMinute,
+                maxActiveReservationsPerCourier, startWindowTolerance, holdDuration, new BigDecimal("10.00"));
     }
 
     public PolicyService(int minBatteryLevel, Duration maxReservationDuration, BigDecimal depositAmount,
@@ -67,6 +77,11 @@ public class PolicyService {
     /** BR8: a deposit is required when the configured amount is positive. */
     public boolean isDepositRequired() {
         return depositAmount != null && depositAmount.signum() > 0;
+    }
+
+    /** DEC-33: a courier may reserve or start a session only while he owes less than the limit. */
+    public boolean isOwedAmountAllowed(BigDecimal owedAmount) {
+        return owedAmount == null || owedAmount.compareTo(maxOwedAmount) < 0;
     }
 
     /** Validates the start/end of a reservation (order, maximum duration). */
@@ -114,5 +129,9 @@ public class PolicyService {
 
     public Duration getHoldDuration() {
         return holdDuration;
+    }
+
+    public BigDecimal getMaxOwedAmount() {
+        return maxOwedAmount;
     }
 }

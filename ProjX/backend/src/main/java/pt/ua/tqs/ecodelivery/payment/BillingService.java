@@ -20,9 +20,12 @@ import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort;
 import pt.ua.tqs.ecodelivery.port.PaymentGatewayPort.GatewayResult;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 
-/** Business logic for deposits, overtime charges and refunds. */
+/** Business logic for deposits, overtime charges, usage fees and refunds. */
 @Service
 public class BillingService {
+
+    /** DEC-19: price of each started hour of use, after the free first hour. */
+    private static final BigDecimal USAGE_RATE_PER_HOUR = new BigDecimal("1.00");
 
     private final PaymentRepository paymentRepository;
     private final PolicyService policyService;
@@ -96,6 +99,37 @@ public class BillingService {
         long minutes = overtime.toMinutes() + (overtime.toSecondsPart() > 0 || overtime.toNanosPart() > 0 ? 1 : 0);
         return policyService.getOvertimeRatePerMinute().multiply(BigDecimal.valueOf(minutes))
                 .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * DEC-19/DEC-20: charges the usage fee of a completed session. The gateway is simulated and
+     * always accepts; a 0 € fee is not recorded (DEC-26), so {@code null} is returned.
+     */
+    @Transactional
+    public Payment chargeUsage(Reservation session) {
+        BigDecimal fee = calculateUsageFee(session.getUsageDuration());
+        if (fee.signum() <= 0) {
+            return null;
+        }
+        return record(session, PaymentType.USAGE, fee);
+    }
+
+    /** DEC-19: usage fee = max(0, ceil(D in hours) − 1) × 1 €, i.e. each started hour after the first. */
+    public BigDecimal calculateUsageFee(Duration used) {
+        if (used == null || used.isNegative() || used.isZero()) {
+            return BigDecimal.ZERO.setScale(2);
+        }
+        long startedHours = used.minusNanos(1).toHours() + 1;
+        return USAGE_RATE_PER_HOUR.multiply(BigDecimal.valueOf(Math.max(0, startedHours - 1)))
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** DEC-33: what the courier owes, i.e. the sum of his charges whose payment failed (refunds excluded). */
+    public BigDecimal getOwedAmount(Long courierId) {
+        return paymentRepository.findByCourierIdAndStatus(courierId, PaymentStatus.FAILED).stream()
+                .filter(p -> p.getType() != PaymentType.REFUND)
+                .map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
     }
 
     public Payment getPayment(Long paymentId) {

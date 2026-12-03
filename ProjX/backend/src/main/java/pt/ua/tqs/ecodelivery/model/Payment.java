@@ -12,7 +12,7 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-/** A payment (deposit, overtime charge or refund) processed by the payment gateway. */
+/** A payment (deposit, overtime charge, usage fee or refund) processed by the payment gateway. */
 @Entity
 @Table(name = "payments")
 public class Payment {

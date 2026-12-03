@@ -42,4 +42,6 @@ ecodelivery:
     start-window: PT15M
     # US09: configured policy window for temporal vehicle reservation / hold
     hold-duration: PT15M
+    # DEC-33: a courier who owes this much or more cannot reserve or start a session
+    max-owed-amount: 10.00
     hold-expiration-interval: 10000
