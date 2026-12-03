@@ -9,7 +9,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
-import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
@@ -41,7 +40,9 @@ public class SecurityConfiguration {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
             @Value("${ecodelivery.security.enabled:false}") boolean enabled) throws Exception {
-        http.csrf(csrf -> csrf.disable())
+        // API authentication uses explicit bearer tokens (never ambient cookies), so CSRF does not
+        // apply to API requests. Keep CSRF protection enabled for any non-API browser endpoints.
+        http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
         if (!enabled) {
             http.authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
