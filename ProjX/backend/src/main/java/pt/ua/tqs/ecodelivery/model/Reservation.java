@@ -11,7 +11,9 @@ import jakarta.persistence.Index;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /** A courier's reservation of a bike, which becomes a usage session when started. */
 @Entity
@@ -121,6 +123,15 @@ public class Reservation {
 
     public void setActualEnd(LocalDateTime actualEnd) {
         this.actualEnd = actualEnd;
+    }
+
+    /** DEC-17: how long the session lasted, calculated when needed; {@code null} until it has started and ended. */
+    public Duration getUsageDuration() {
+        if (actualStart == null || actualEnd == null) {
+            return null;
+        }
+        ZoneId zone = ZoneId.systemDefault();
+        return Duration.between(actualStart.atZone(zone), actualEnd.atZone(zone));
     }
 
     public ReservationStatus getStatus() {

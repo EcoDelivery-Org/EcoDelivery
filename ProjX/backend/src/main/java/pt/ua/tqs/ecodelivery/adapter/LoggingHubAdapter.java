@@ -19,4 +19,9 @@ public class LoggingHubAdapter implements HubPort {
     public void releaseBike(Long hubId, Long bikeId) {
         log.info("Hub {}: release bike {}", hubId, bikeId);
     }
+
+    @Override
+    public void lockBike(Long hubId, Long bikeId) {
+        log.info("Hub {}: lock bike {}", hubId, bikeId);
+    }
 }

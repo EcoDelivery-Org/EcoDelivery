@@ -49,7 +49,7 @@
         <button class="nav-item" data-view="bikes">E-Bikes</button>
         <button class="nav-item" data-view="reservations">Reservas</button>
         <button class="nav-item" data-view="maintenance">Manutenção</button>
-        <button class="nav-item" data-view="payments">Pagamentos</button>
+        <button class="nav-item" data-view="payments">Histórico</button>
         <button class="nav-item" data-view="couriers">Estafetas</button>
         <button class="nav-item" data-view="finder">Encontrar hub</button>
         <button class="nav-item" data-view="technician">Técnico</button>
@@ -323,19 +323,34 @@
         </div>
       </section>
 
-      <!-- Técnico: execução de ordens de trabalho (US04) -->
-      <section id="view-technician" class="view">
+      <!-- Histórico de utilização e cobranças (US 12) -->
+      <section id="view-payments" class="view">
         <header class="page-header">
           <div>
-            <h1>Área do técnico</h1>
-            <p class="muted">Tarefas atribuídas, ordenadas por urgência de SLA. Ao concluir, a e-bike volta a ficar disponível se cumprir as condições de operação.</p>
+            <h1>Histórico</h1>
+            <p class="muted">Viagens do estafeta e respetivas cobranças. Clique numa viagem para ver o detalhe.</p>
           </div>
-          <label class="field"><span>Técnico</span><input type="text" id="technicianName" placeholder="O seu nome"></label>
+          <select id="paymentCourierId" class="select-sm"></select>
         </header>
+
+        <div class="card">
+          <form id="historyFilterForm" class="form form-inline">
+            <label class="field field-sm"><span>De</span><input type="date" id="historyFrom"></label>
+            <label class="field field-sm"><span>Até</span><input type="date" id="historyTo"></label>
+            <button type="submit" class="btn btn-primary">Filtrar</button>
+            <button type="button" class="btn" id="historyToday">Hoje</button>
+            <button type="button" class="btn" id="historyClear">Últimos 6 meses</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn" data-export="csv">Exportar CSV</button>
+            <button type="button" class="btn" data-export="pdf">Exportar PDF</button>
+          </form>
+          <div id="historySummary" class="history-summary"></div>
+        </div>
+
         <div class="card">
           <table class="table">
-            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Ações</th></tr></thead>
-            <tbody id="technicianTableBody"><tr><td colspan="5" class="empty">Indique o seu nome para ver as tarefas.</td></tr></tbody>
+            <thead><tr><th>#</th><th>Início</th><th>Fim</th><th>Duração</th><th>Hub início</th><th>Hub fim</th><th>E-bike</th><th>Taxa de utilização</th><th>Penalização</th><th>Total</th></tr></thead>
+            <tbody id="paymentsTableBody"></tbody>
           </table>
         </div>
       </section>
