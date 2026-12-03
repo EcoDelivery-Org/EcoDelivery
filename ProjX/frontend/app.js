@@ -10,7 +10,7 @@ const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
-  tickets: [], couriers: [], companies: [], history: null
+  tickets: [], couriers: [], companies: [], history: null, bookableBikes: []
 };
 let refreshTimer = null;
 let telemetryTimer = null;
@@ -172,7 +172,7 @@ async function refreshAll() {
   // Couriers first: the reservation and payment lists depend on the selected courier.
   await Promise.all([loadCouriers(), loadCompanies()]);
   renderCouriers();
-  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
+  await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes and couriers
   renderTickets();        // depends on bikes
@@ -413,6 +413,8 @@ function renderReservations() {
     if (r.status === 'RESERVED') {
       actions = `<button class="btn btn-sm" data-res-start="${r.id}" data-courier="${r.courierId}">Iniciar</button>
          <button class="btn btn-sm btn-danger" data-res-cancel="${r.id}">Cancelar</button>`;
+    } else if (r.status === 'IN_USE') {
+      actions = `<button class="btn btn-sm btn-primary" data-res-return="${r.bikeId}">Devolver</button>`;
     }
     return `
       <tr>
@@ -546,10 +548,6 @@ async function loadTelemetryAlerts() {
 
 function renderStats() {
   $('statHubCount').textContent = state.hubs.length;
-  $('statBikeCount').textContent = state.bikes.length;
-  $('statAvailableBikes').textContent = state.bookableBikes.length;
-  $('statReservedBikes').textContent = count('RESERVED');
-  $('statMaintenanceBikes').textContent = count('MAINTENANCE');
 }
 
 // Dashboard requests are independent so one failing section keeps the others usable.
@@ -735,6 +733,19 @@ function setupForms() {
     details.hidden = !details.hidden;
     row.classList.toggle('expanded', !details.hidden);
   });
+
+  // US11: the same call a hub's dock makes when the bike is docked there
+  handleForm('returnForm', async () => {
+    await api(`/hubs/${$('returnHub').value}/docked`, {
+      method: 'POST',
+      body: JSON.stringify({
+        bikeId: Number($('returnForm').dataset.bikeId),
+        batteryLevel: parseInt($('returnBattery').value, 10)
+      })
+    });
+    $('returnDialog').close();
+    toast('E-bike devolvida.', 'success');
+  }, { reset: false });
 
   handleForm('bikeEditForm', async () => {
     const id = $('bikeEditForm').dataset.id;
@@ -964,7 +975,9 @@ function setupTableActions() {
   $('reservationsTableBody').addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (!btn) return;
-    if (btn.dataset.resCancel) {
+    if (btn.dataset.resReturn) {
+      openReturn(Number(btn.dataset.resReturn));
+    } else if (btn.dataset.resCancel) {
       runAction(async () => {
         await api(`/reservations/${btn.dataset.resCancel}/cancel`, { method: 'POST' });
         toast(`Reserva #${btn.dataset.resCancel} cancelada.`, 'success');
@@ -1182,7 +1195,49 @@ function localDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// ================= Company policy (US13) =================
+async function openCompanyPolicy(companyId) {
+  const company = state.companies.find(c => c.id === companyId);
+  if (!company) return;
+  try {
+    const policy = await api(`/companies/${companyId}/policy`);
+    $('companyPolicyForm').dataset.companyId = companyId;
+    $('companyPolicyTitle').textContent = `Política de ${company.name}`;
+    setPolicyField('cpDuration', 'cpDurationCurrent', policy.configuredMaxUsageDurationMinutes,
+      policy.maxUsageDurationMinutes, 'min');
+    setPolicyField('cpDeposit', 'cpDepositCurrent', policy.configuredDepositAmount,
+      policy.depositAmount, 'EUR');
+    setPolicyField('cpOvertimeRate', 'cpOvertimeCurrent', policy.configuredOvertimeRatePerMinute,
+      policy.overtimeRatePerMinute, 'EUR/min');
+    setPolicyField('cpMaxActive', 'cpMaxActiveCurrent', policy.configuredMaxActiveReservationsPerCourier,
+      policy.maxActiveReservationsPerCourier, '');
+    $('companyPolicyDialog').showModal();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+}
+
+function setPolicyField(inputId, currentId, configuredValue, effectiveValue, unit) {
+  $(inputId).value = configuredValue ?? '';
+  const displayedValue = unit ? `${effectiveValue} ${unit}` : effectiveValue;
+  $(inputId).placeholder = `Atual: ${displayedValue}`;
+  $(currentId).textContent = configuredValue == null
+    ? `Em vigor: ${displayedValue} (padrão da plataforma)`
+    : `Em vigor: ${displayedValue} (valor da empresa)`;
+}
+
 // ================= Edit dialogs =================
+function openReturn(bikeId) {
+  $('returnForm').reset();
+  $('returnForm').dataset.bikeId = bikeId;
+  $('returnHub').innerHTML = '<option value="">Selecione…</option>' + state.hubs.map(h => {
+    const full = h.availableCapacity <= 0;
+    return `<option value="${h.id}" ${full ? 'disabled' : ''}>${esc(h.name)} (${h.currentBikes}/${h.capacity}${full ? ', cheio' : ''})</option>`;
+  }).join('');
+  $('returnBattery').value = state.bikes.find(b => b.id === bikeId)?.batteryLevel ?? '';
+  $('returnDialog').showModal();
+}
+
 function openBikeEdit(id) {
   const b = state.bikes.find(x => x.id === id);
   if (!b) return;
