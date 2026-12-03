@@ -9,7 +9,7 @@ const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
-  tickets: [], couriers: [], companies: [], payments: []
+  tickets: [], couriers: [], companies: [], history: null
 };
 let refreshTimer = null;
 let dashboardTimer = null;
@@ -999,51 +999,6 @@ function renderCouriers() {
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
       <td class="actions"><button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button></td>
     </tr>`).join('');
-}
-
-// ================= Maintenance tickets =================
-function loadTickets() {
-  return safeLoad(async () => { state.tickets = await api('/maintenance/tickets'); }, 'tickets');
-}
-
-function loadFleet() {
-  return safeLoad(async () => { state.fleet = await api('/operator/fleet-status'); }, 'estado da frota');
-}
-
-function renderTickets() {
-  fillSelect('ticketBikeId', '<option value="">Selecione…</option>' +
-    state.bikes.filter(b => b.status !== 'RETIRED').map(b =>
-      `<option value="${b.id}">${esc(b.serialNumber)} · ${esc(b.model)}</option>`).join(''));
-
-  const filter = $('ticketStatusFilter').value;
-  const tickets = (filter ? state.tickets.filter(t => t.status === filter) : state.tickets)
-    .slice().sort((a, b) => String(b.openedAt).localeCompare(String(a.openedAt)));
-  const tbody = $('ticketsTableBody');
-  if (!tickets.length) return setEmpty(tbody, 7, 'Sem tickets.');
-
-  const now = Date.now();
-  tbody.innerHTML = tickets.map(t => {
-    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
-    const pr = TICKET_PRIORITY[t.priority] || { label: t.priority, cls: '' };
-    const bike = state.bikes.find(b => b.id === t.bikeId);
-    const overdue = t.status !== 'CLOSED' && t.slaDeadline && new Date(t.slaDeadline).getTime() < now;
-    let actions = '';
-    if (t.status !== 'CLOSED') {
-      actions = `<button class="btn btn-sm" data-ticket-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
-        <button class="btn btn-sm btn-primary" data-ticket-close="${t.id}">Fechar</button>`;
-    }
-    const sub = t.status === 'CLOSED' ? esc(t.resolution || '') : (t.technician ? `Técnico: ${esc(t.technician)}` : '');
-    return `
-      <tr>
-        <td>#${t.id}</td>
-        <td>${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}</td>
-        <td>${esc(t.description)}<div class="sub">${sub}</div></td>
-        <td><span class="badge ${pr.cls}">${pr.label}</span></td>
-        <td><span class="badge ${st.cls}">${st.label}</span></td>
-        <td class="${overdue ? 'overdue' : ''}">${fmtDateTime(t.slaDeadline)}${overdue ? '<div class="sub overdue">SLA ultrapassado</div>' : ''}</td>
-        <td class="actions">${actions}</td>
-      </tr>`;
-  }).join('');
 }
 
 // ================= History (US 12) =================

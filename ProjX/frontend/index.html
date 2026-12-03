@@ -323,6 +323,23 @@
         </div>
       </section>
 
+      <!-- Técnico: execução de ordens de trabalho (US04) -->
+      <section id="view-technician" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Área do técnico</h1>
+            <p class="muted">Tarefas atribuídas, ordenadas por urgência de SLA. Ao concluir, a e-bike volta a ficar disponível se cumprir as condições de operação.</p>
+          </div>
+          <label class="field"><span>Técnico</span><input type="text" id="technicianName" placeholder="O seu nome"></label>
+        </header>
+        <div class="card">
+          <table class="table">
+            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Ações</th></tr></thead>
+            <tbody id="technicianTableBody"><tr><td colspan="5" class="empty">Indique o seu nome para ver as tarefas.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Histórico de utilização e cobranças (US 12) -->
       <section id="view-payments" class="view">
         <header class="page-header">
@@ -350,24 +367,6 @@
         <div class="card">
           <table class="table">
             <thead><tr><th>#</th><th>Início</th><th>Fim</th><th>Duração</th><th>Hub início</th><th>Hub fim</th><th>E-bike</th><th>Taxa de utilização</th><th>Penalização</th><th>Total</th></tr></thead>
-            <tbody id="paymentsTableBody"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Pagamentos -->
-      <section id="view-payments" class="view">
-        <header class="page-header">
-          <div>
-            <h1>Pagamentos</h1>
-            <p class="muted">Caução, horas extra e reembolsos por estafeta.</p>
-          </div>
-          <select id="paymentCourierId" class="select-sm"></select>
-        </header>
-
-        <div class="card">
-          <table class="table">
-            <thead><tr><th>#</th><th>Data</th><th>Reserva</th><th>Tipo</th><th>Valor</th><th>Estado</th></tr></thead>
             <tbody id="paymentsTableBody"></tbody>
           </table>
         </div>
