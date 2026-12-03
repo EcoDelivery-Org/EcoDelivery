@@ -417,6 +417,70 @@
         </div>
       </section>
 
+      <!-- Pagamentos -->
+      <section id="view-payments" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Pagamentos</h1>
+            <p class="muted">Caução, horas extra e reembolsos por estafeta.</p>
+          </div>
+          <select id="paymentCourierId" class="select-sm"></select>
+        </header>
+
+        <div class="card">
+          <table class="table">
+            <thead><tr><th>#</th><th>Data</th><th>Reserva</th><th>Tipo</th><th>Valor</th><th>Estado</th></tr></thead>
+            <tbody id="paymentsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Estafetas -->
+      <section id="view-couriers" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Estafetas</h1>
+            <p class="muted">Só estafetas ligados a uma empresa registada podem usar a frota.</p>
+          </div>
+        </header>
+
+        <div class="split">
+          <div class="card">
+            <div class="card-header"><h2>Nova empresa</h2></div>
+            <form id="createCompanyForm" class="form form-inline">
+              <label class="field field-grow"><span>Nome</span><input type="text" id="companyName" placeholder="EcoCargo Lda" required></label>
+              <button type="submit" class="btn btn-primary">Criar</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>Novo estafeta</h2></div>
+            <form id="createCourierForm" class="form form-grid">
+              <label class="field"><span>Nome</span><input type="text" id="courierName" required></label>
+              <label class="field"><span>Email</span><input type="email" id="courierEmail" required></label>
+              <label class="field"><span>Telefone</span><input type="text" id="courierPhone"></label>
+              <label class="field"><span>Empresa</span><select id="courierCompany"></select></label>
+              <div class="form-actions"><button type="submit" class="btn btn-primary">Criar estafeta</button></div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Estafetas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Contacto</th><th>Empresa</th></tr></thead>
+            <tbody id="couriersTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Empresas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Estafetas</th><th></th></tr></thead>
+            <tbody id="companiesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Auditoria -->
       <section id="view-logs" class="view">
         <header class="page-header">

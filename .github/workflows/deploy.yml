@@ -1,0 +1,143 @@
+name: Deploy staging
+
+on:
+  push:
+    branches: [dev]
+
+concurrency:
+  group: ecodelivery-staging
+  cancel-in-progress: false
+
+jobs:
+  verify-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEPLOY_SHA: ${{ github.sha }}
+    steps:
+      - name: Require both CI workflows for this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          for workflow in backend-ci.yml ci.yml; do
+            for attempt in {1..40}; do
+              conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?branch=dev&event=push&per_page=100" |
+                jq -r --arg sha "$DEPLOY_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | first | .conclusion // empty')
+              case "$conclusion" in
+                success) break ;;
+                failure|cancelled|timed_out|action_required|startup_failure|skipped)
+                  echo "$workflow concluded $conclusion for $DEPLOY_SHA; deployment cancelled" >&2
+                  exit 1 ;;
+              esac
+              if [ "$attempt" -eq 40 ]; then
+                echo "Timed out waiting for $workflow to pass for $DEPLOY_SHA" >&2
+                exit 1
+              fi
+              sleep 15
+            done
+          done
+          current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/dev" --jq '.commit.sha')
+          test "$current_sha" = "$DEPLOY_SHA" || {
+            echo "dev advanced to $current_sha; refusing stale revision $DEPLOY_SHA" >&2
+            exit 1
+          }
+
+  build-images:
+    needs: verify-ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish backend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ProjX/backend
+          push: true
+          tags: ghcr.io/ecodelivery-org/ecodelivery-backend:${{ github.sha }}
+      - name: Build and publish frontend
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ProjX/frontend
+          push: true
+          tags: ghcr.io/ecodelivery-org/ecodelivery-frontend:${{ github.sha }}
+      - name: Build and publish telemetry simulator
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ProjX/telemetry-simulator
+          push: true
+          tags: ghcr.io/ecodelivery-org/ecodelivery-telemetry:${{ github.sha }}
+
+  deploy:
+    needs: [verify-ci, build-images]
+    runs-on: [self-hosted, linux, ecodelivery-deploy]
+    timeout-minutes: 20
+    environment: staging
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and start verified images
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/dev" --jq '.commit.sha')
+          if [ "$current_sha" != "$IMAGE_TAG" ]; then
+            echo "dev advanced to $current_sha; refusing stale revision $IMAGE_TAG" >&2
+            exit 1
+          fi
+          test -f /opt/ecodelivery/.env || {
+            echo 'Missing /opt/ecodelivery/.env' >&2
+            exit 1
+          }
+          install -m 644 ProjX/docker-compose.deploy.yml /opt/ecodelivery/docker-compose.deploy.yml
+          cd /opt/ecodelivery
+          compose=(docker compose --env-file .env -p ecodelivery -f docker-compose.deploy.yml)
+          report_failure() {
+            echo "Deployment failed for $IMAGE_TAG; current container status and recent logs:" >&2
+            "${compose[@]}" ps >&2 || true
+            "${compose[@]}" logs --tail=80 >&2 || true
+          }
+          trap report_failure ERR
+          "${compose[@]}" config --quiet
+          "${compose[@]}" pull backend frontend telemetry-simulator
+          "${compose[@]}" up -d --no-build --wait
+          for attempt in {1..24}; do
+            if "${compose[@]}" exec -T frontend curl --fail --silent --output /dev/null --max-time 5 http://backend:8080/actuator/health; then
+              break
+            fi
+            if [ "$attempt" -eq 24 ]; then
+              echo 'Backend actuator health did not become ready within two minutes' >&2
+              false
+            fi
+            sleep 5
+          done
+          "${compose[@]}" exec -T frontend curl --fail --silent --show-error --output /dev/null http://127.0.0.1/
+          printf '%s\n' "$IMAGE_TAG" > deployed.sha
+          echo "Deployed and healthy: $IMAGE_TAG"
