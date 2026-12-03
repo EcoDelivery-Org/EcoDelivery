@@ -13,6 +13,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /** A courier's reservation of a bike, which becomes a usage session when started. */
 @Entity
@@ -129,7 +130,8 @@ public class Reservation {
         if (actualStart == null || actualEnd == null) {
             return null;
         }
-        return Duration.between(actualStart, actualEnd);
+        ZoneId zone = ZoneId.systemDefault();
+        return Duration.between(actualStart.atZone(zone), actualEnd.atZone(zone));
     }
 
     public ReservationStatus getStatus() {
