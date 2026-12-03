@@ -38,11 +38,11 @@ import pt.ua.tqs.ecodelivery.repository.UserAccountRepository;
 public class SecurityConfiguration {
 
     @Bean
-    @SuppressWarnings("java:S4502")
+    @SuppressWarnings("java:S4502") // CSRF is inapplicable to this stateless API: it uses no cookie/session authentication.
     SecurityFilterChain securityFilterChain(HttpSecurity http,
             @Value("${ecodelivery.security.enabled:false}") boolean enabled) throws Exception {
-        // API authentication uses explicit bearer tokens (never ambient cookies), so CSRF does not
-        // apply to API requests. Keep CSRF protection enabled for any non-API browser endpoints.
+        // Keep CSRF enabled for browser endpoints. API requests use stateless bearer authentication
+        // when enabled; no authentication credentials are sent automatically by browsers.
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS));
         if (!enabled) {
