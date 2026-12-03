@@ -1,0 +1,76 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ecodelivery}
+      POSTGRES_USER: ${POSTGRES_USER:-ecodelivery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ecodelivery-net
+
+  backend:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-backend:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-ecodelivery}
+      DB_USER: ${POSTGRES_USER:-ecodelivery}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70.0
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - ecodelivery-net
+
+  frontend:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-frontend:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - ecodelivery-net
+
+  telemetry-simulator:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-telemetry:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 64m
+    environment:
+      TELEMETRY_BACKEND_URL: http://backend:8080/api/telemetry
+      TELEMETRY_BIKE_IDS: ${TELEMETRY_BIKE_IDS:-}
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-30}
+      TELEMETRY_BATTERY_LEVEL: ${TELEMETRY_BATTERY_LEVEL:-75}
+      TELEMETRY_HUB_ID: ${TELEMETRY_HUB_ID:-}
+      TELEMETRY_LOCKED: ${TELEMETRY_LOCKED:-true}
+      TELEMETRY_FAULT: ${TELEMETRY_FAULT:-false}
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - ecodelivery-net
+
+volumes:
+  postgres_data:
+
+networks:
+  ecodelivery-net:
+    driver: bridge

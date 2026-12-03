@@ -215,14 +215,5 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .table td.actions select { margin-right: 6px; }
 .overdue { color: var(--danger); font-weight: 500; }
 
-/* Histórico (US 12) */
-.history-summary { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; }
-.trip-row { cursor: pointer; }
-.trip-row.expanded td { background: var(--bg); }
-.trip-details td { background: var(--bg); padding-top: 0; }
-.table.charges { margin: 0; }
-.table.charges td { border: none; padding: 4px 8px; }
-.spacer { flex: 1; }
-
 .inline-assign { display: flex; gap: 6px; align-items: center; }
 .inline-assign input { min-width: 130px; }

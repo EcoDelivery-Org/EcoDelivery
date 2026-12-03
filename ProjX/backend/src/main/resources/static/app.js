@@ -7,7 +7,10 @@ const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
 const DASHBOARD_REFRESH_MS = 10000;
 
-const state = { hubs: [], bikes: [], logs: [], reservations: [], tickets: [], history: null };
+const state = {
+  hubs: [], bikes: [], logs: [], reservations: [],
+  tickets: [], couriers: [], companies: [], payments: []
+};
 let refreshTimer = null;
 let dashboardTimer = null;
 let dashboardLoading = false;
@@ -154,11 +157,16 @@ async function api(path, options = {}) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets()]);
+  // Couriers first: the reservation and payment lists depend on the selected courier.
+  await Promise.all([loadCouriers(), loadCompanies()]);
+  renderCouriers();
+  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes
   renderTickets();        // depends on bikes
   renderTicketBikeSelect();
+  renderPayments();
+  renderCouriers();       // company names and courier counts
   renderStats();
   renderTechnician();
 }
@@ -696,26 +704,6 @@ function setupForms() {
     renderReservations();
   });
 
-  // US10 (path B): start using the selected e-bike now, without a prior reservation.
-  $('startImmediateBtn').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const courierId = parseInt($('reservationCourierId').value, 10);
-    const bikeId = parseInt($('reservationBikeId').value, 10);
-    if (Number.isNaN(courierId) || Number.isNaN(bikeId)) {
-      toast('Indique o estafeta e selecione uma e-bike.', 'error');
-      return;
-    }
-    btn.disabled = true;
-    await runAction(async () => {
-      const data = await api('/reservations/immediate', {
-        method: 'POST',
-        body: JSON.stringify({ courierId, bikeId })
-      });
-      toast(`Utilização #${data.id} iniciada.`, 'success');
-    });
-    btn.disabled = false;
-  });
-
   $('expireHoldsBtn').addEventListener('click', () => runAction(async () => {
     const expired = await api('/reservations/expire', { method: 'POST' });
     toast(expired.length ? `${expired.length} reserva(s) expirada(s).` : 'Nenhuma reserva expirada.');
@@ -897,26 +885,6 @@ function setupTableActions() {
     }
   });
 
-  $('ticketsTableBody').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button');
-    if (!btn) return;
-    if (btn.dataset.ticketAssign) {
-      const tech = await askText('Atribuir técnico', 'Nome do técnico');
-      if (!tech) return;
-      runAction(async () => {
-        await api(`/maintenance/tickets/${btn.dataset.ticketAssign}/assign?technician=${encodeURIComponent(tech)}`, { method: 'PATCH' });
-        toast('Técnico atribuído.', 'success');
-      });
-    } else if (btn.dataset.ticketClose) {
-      const resolution = await askText('Fechar ticket', 'Resolução');
-      if (!resolution) return;
-      runAction(async () => {
-        await api(`/maintenance/tickets/${btn.dataset.ticketClose}/close?resolution=${encodeURIComponent(resolution)}`, { method: 'POST' });
-        toast('Ticket fechado. A e-bike voltou a estar disponível.', 'success');
-      });
-    }
-  });
-
   $('ticketsTableBody').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-assign]');
     if (!btn) return;
@@ -926,6 +894,15 @@ function setupTableActions() {
     runAction(async () => {
       await api(`/maintenance/tickets/${id}/assign?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
       toast(`Ticket #${id} atribuído a ${technician}.`, 'success');
+    });
+  });
+
+  $('companiesTableBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-company-delete]');
+    if (!btn || !confirm('Apagar esta empresa?')) return;
+    runAction(async () => {
+      await api(`/companies/${btn.dataset.companyDelete}`, { method: 'DELETE' });
+      toast('Empresa apagada.', 'success');
     });
   });
 
