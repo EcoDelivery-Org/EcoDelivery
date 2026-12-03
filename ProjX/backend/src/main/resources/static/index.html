@@ -547,6 +547,40 @@
     </form>
   </dialog>
 
+  <dialog id="companyPolicyDialog" class="dialog dialog-wide">
+    <h2 id="companyPolicyTitle">Política de utilização</h2>
+    <p class="muted policy-intro">Deixe um campo vazio para usar o valor padrão da plataforma.</p>
+    <form id="companyPolicyForm" class="form form-grid">
+      <label class="field">
+        <span>Duração máxima (minutos)</span>
+        <input type="number" id="cpDuration" min="1" step="1">
+        <small class="sub" id="cpDurationCurrent"></small>
+      </label>
+      <label class="field">
+        <span>Caução (EUR)</span>
+        <input type="number" id="cpDeposit" min="0" step="0.01">
+        <small class="sub" id="cpDepositCurrent"></small>
+      </label>
+      <label class="field">
+        <span>Tarifa de overtime (EUR/min)</span>
+        <input type="number" id="cpOvertimeRate" min="0" step="0.01">
+        <small class="sub" id="cpOvertimeCurrent"></small>
+      </label>
+      <label class="field">
+        <span>Reservas ativas máximas por estafeta</span>
+        <input type="number" id="cpMaxActive" min="1" step="1">
+        <small class="sub" id="cpMaxActiveCurrent"></small>
+      </label>
+      <div class="form-actions field-wide policy-actions">
+        <button type="button" class="btn btn-danger" id="companyPolicyReset">Repor defaults</button>
+        <div>
+          <button type="button" class="btn" data-close="companyPolicyDialog">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="promptDialog" class="dialog">
     <form method="dialog" class="form">
       <h2 id="promptTitle"></h2>

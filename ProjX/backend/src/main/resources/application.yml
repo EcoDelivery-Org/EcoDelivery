@@ -21,16 +21,22 @@ springdoc:
     path: /swagger-ui.html
 
 ecodelivery:
-  payment:
-    gateway:
-      # Simulated gateway: decline every charge, or only those above an amount
-      simulate-decline: false
-      # decline-above: 50.00
+  security:
+    enabled: ${ECODELIVERY_SECURITY_ENABLED:false}
+    jwt-secret: ${ECODELIVERY_JWT_SECRET:}
+    access-token-ttl: PT30M
+    bootstrap-admin:
+      email: ${ECODELIVERY_ADMIN_EMAIL:}
+      password: ${ECODELIVERY_ADMIN_PASSWORD:}
   # Loads demo companies, couriers, hubs and bikes when the database is empty
   seed:
     enabled: true
   geocoding:
     base-url: https://nominatim.openstreetmap.org
+  # US15: payment sandbox behind PaymentGatewayPort; set approve to false to decline every charge
+  payment:
+    sandbox:
+      approve: true
   # Rules of use (PolicyService). Placeholder values: to be confirmed by the Product Owner.
   policy:
     min-battery-level: 20

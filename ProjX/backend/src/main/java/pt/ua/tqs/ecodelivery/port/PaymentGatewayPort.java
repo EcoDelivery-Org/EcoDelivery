@@ -2,24 +2,15 @@ package pt.ua.tqs.ecodelivery.port;
 
 import java.math.BigDecimal;
 
-/** Port to a payment gateway: charges and refunds amounts. */
+/**
+ * Port to the payment gateway (US15). The business logic charges and refunds through it, so the
+ * sandbox used today can be replaced by a real provider without changing the billing rules.
+ */
 public interface PaymentGatewayPort {
 
-    /** Charges {@code amount} to the courier's company; never throws for a refusal. */
-    GatewayResult charge(Long courierId, BigDecimal amount);
+    /** Charges {@code amount} to the payer identified by {@code payerReference}. */
+    PaymentResult charge(String payerReference, BigDecimal amount, String description);
 
     /** Refunds {@code amount} of the earlier charge identified by {@code originalReference}. */
-    GatewayResult refund(String originalReference, BigDecimal amount);
-
-    /** Outcome of a gateway call. */
-    record GatewayResult(boolean approved, String reference, String failureReason) {
-
-        public static GatewayResult approved(String reference) {
-            return new GatewayResult(true, reference, null);
-        }
-
-        public static GatewayResult declined(String reference, String reason) {
-            return new GatewayResult(false, reference, reason);
-        }
-    }
+    PaymentResult refund(String originalReference, BigDecimal amount);
 }

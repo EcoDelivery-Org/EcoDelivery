@@ -674,6 +674,29 @@ function setupForms() {
     toast(`Empresa "${c.name}" criada.`, 'success');
   });
 
+  handleForm('companyPolicyForm', async () => {
+    const companyId = $('companyPolicyForm').dataset.companyId;
+    const payload = {
+      maxUsageDurationMinutes: integerOrNull($('cpDuration').value),
+      depositAmount: numOrNull($('cpDeposit').value),
+      overtimeRatePerMinute: numOrNull($('cpOvertimeRate').value),
+      maxActiveReservationsPerCourier: integerOrNull($('cpMaxActive').value)
+    };
+    await api(`/companies/${companyId}/policy`, { method: 'PUT', body: JSON.stringify(payload) });
+    $('companyPolicyDialog').close();
+    toast('Política da empresa atualizada.', 'success');
+  }, { reset: false });
+
+  $('companyPolicyReset').addEventListener('click', () => {
+    const companyId = $('companyPolicyForm').dataset.companyId;
+    if (!confirm('Repor todos os valores padrão da plataforma para esta empresa?')) return;
+    runAction(async () => {
+      await api(`/companies/${companyId}/policy`, { method: 'DELETE' });
+      $('companyPolicyDialog').close();
+      toast('Política reposta para os defaults.', 'success');
+    });
+  });
+
   handleForm('createCourierForm', async () => {
     const company = $('courierCompany').value;
     const payload = {
@@ -967,6 +990,8 @@ function setupTableActions() {
   });
 
   $('companiesTableBody').addEventListener('click', (e) => {
+    const policyButton = e.target.closest('[data-company-policy]');
+    if (policyButton) return openCompanyPolicy(Number(policyButton.dataset.companyPolicy));
     const btn = e.target.closest('[data-company-delete]');
     if (!btn || !confirm('Apagar esta empresa?')) return;
     runAction(async () => {
@@ -1066,7 +1091,10 @@ function renderCouriers() {
     <tr>
       <td><strong>${esc(c.name)}</strong></td>
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
-      <td class="actions"><button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button></td>
+      <td class="actions">
+        <button class="btn btn-sm" data-company-policy="${c.id}">Política</button>
+        <button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>
+      </td>
     </tr>`).join('');
 }
 
@@ -1226,6 +1254,11 @@ function fmtDateTime(iso) {
 
 function numOrNull(v) {
   const n = parseFloat(v);
+  return Number.isNaN(n) ? null : n;
+}
+
+function integerOrNull(v) {
+  const n = parseInt(v, 10);
   return Number.isNaN(n) ? null : n;
 }
 

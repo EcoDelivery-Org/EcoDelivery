@@ -37,6 +37,9 @@ public class Payment {
 
     private String gatewayReference;
 
+    /** Why the gateway declined the payment; {@code null} when it succeeded (US15). */
+    private String failureReason;
+
     private LocalDateTime createdAt;
 
     public Payment() {
@@ -93,6 +96,14 @@ public class Payment {
 
     public void setGatewayReference(String gatewayReference) {
         this.gatewayReference = gatewayReference;
+    }
+
+    public String getFailureReason() {
+        return failureReason;
+    }
+
+    public void setFailureReason(String failureReason) {
+        this.failureReason = failureReason;
     }
 
     public LocalDateTime getCreatedAt() {
