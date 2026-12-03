@@ -26,13 +26,16 @@ public class OperatorController {
     private final HubService hubService;
     private final MaintenanceService maintenanceService;
     private final TelemetryAlertService telemetryAlertService;
+    private final FleetDashboardService dashboardService;
 
     public OperatorController(BikeService bikeService, HubService hubService, MaintenanceService maintenanceService,
-                              TelemetryAlertService telemetryAlertService) {
+                              TelemetryAlertService telemetryAlertService,
+                              FleetDashboardService dashboardService) {
         this.bikeService = bikeService;
         this.hubService = hubService;
         this.maintenanceService = maintenanceService;
         this.telemetryAlertService = telemetryAlertService;
+        this.dashboardService = dashboardService;
     }
 
     /** GET /api/operator/telemetry/alerts - current ECO-19 warnings. */

@@ -57,6 +57,8 @@ class OperatorControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$").isEmpty());
+    }
+
     @MockitoBean private FleetDashboardService dashboardService;
 
     @Test
