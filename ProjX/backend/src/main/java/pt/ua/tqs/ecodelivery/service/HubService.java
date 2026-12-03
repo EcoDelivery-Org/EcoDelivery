@@ -185,7 +185,7 @@ public class HubService {
     private List<Bike> bookableBikesAt(Long hubId) {
         int minBatteryLevel = policyService.getMinBatteryLevel();
         return bikeRepository.findByCurrentHubIdAndStatusAndActiveTrue(hubId, BikeStatus.AVAILABLE).stream()
-                .filter(bike -> bike.getBatteryLevel() >= minBatteryLevel)
+                .filter(bike -> bike.getBatteryLevel() >= minBatteryLevel && !bike.isFault())
                 .sorted(Comparator.comparingInt(Bike::getBatteryLevel).reversed())
                 .toList();
     }

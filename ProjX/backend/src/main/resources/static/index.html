@@ -80,6 +80,11 @@
         <p id="dashboardFleetStatus" class="muted" role="status">A carregar indicadores da frota…</p>
         <div class="stats" aria-label="Indicadores da frota">
           <div class="stat"><span class="stat-label">Hubs</span><span class="stat-value" id="statHubCount">0</span></div>
+          <div class="stat"><span class="stat-label">E-Bikes</span><span class="stat-value" id="statBikeCount">0</span></div>
+          <div class="stat"><span class="stat-label">Reserváveis agora</span><span class="stat-value" id="statAvailableBikes">0</span></div>
+          <div class="stat"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">0</span></div>
+          <div class="stat"><span class="stat-label">Em manutenção</span><span class="stat-value" id="statMaintenanceBikes">0</span></div>
+          <div class="stat"><span class="stat-label">Tickets abertos</span><span class="stat-value" id="statOpenTickets">0</span></div>
           <div class="stat"><span class="stat-label">Total de veículos</span><span class="stat-value" id="statBikeCount">—</span></div>
           <div class="stat"><span class="stat-label">Disponíveis</span><span class="stat-value" id="statAvailableBikes">—</span></div>
           <div class="stat"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">—</span></div>
@@ -110,6 +115,14 @@
         <div class="card dashboard-panel">
           <h2>Alertas de telemetria</h2>
           <p class="muted">Alertas de telemetria ainda não disponíveis.</p>
+        </div>
+
+        <div class="card telemetry-card">
+          <div class="card-header"><h2>Telemetry Alerts</h2><span class="muted">Atualização automática</span></div>
+          <table class="table">
+            <thead><tr><th>E-Bike</th><th>Alerta</th><th>Descrição</th><th>Bateria</th><th>Hub</th><th>Última leitura</th><th></th></tr></thead>
+            <tbody id="telemetryAlertsBody" aria-live="polite"><tr><td colspan="7" class="empty">A carregar alertas…</td></tr></tbody>
+          </table>
         </div>
 
         <div class="card">
@@ -323,25 +336,72 @@
         </div>
       </section>
 
-      <!-- Técnico: execução de ordens de trabalho (US04) -->
-      <section id="view-technician" class="view">
+      <!-- Pagamentos -->
+      <section id="view-payments" class="view">
         <header class="page-header">
           <div>
-            <h1>Área do técnico</h1>
-            <p class="muted">Tarefas atribuídas, ordenadas por urgência de SLA. Ao concluir, a e-bike volta a ficar disponível se cumprir as condições de operação.</p>
+            <h1>Pagamentos</h1>
+            <p class="muted">Caução, horas extra e reembolsos por estafeta.</p>
           </div>
-          <label class="field"><span>Técnico</span><input type="text" id="technicianName" placeholder="O seu nome"></label>
+          <select id="paymentCourierId" class="select-sm"></select>
         </header>
+
         <div class="card">
           <table class="table">
-            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Ações</th></tr></thead>
-            <tbody id="technicianTableBody"><tr><td colspan="5" class="empty">Indique o seu nome para ver as tarefas.</td></tr></tbody>
+            <thead><tr><th>#</th><th>Data</th><th>Reserva</th><th>Tipo</th><th>Valor</th><th>Estado</th></tr></thead>
+            <tbody id="paymentsTableBody"></tbody>
           </table>
         </div>
       </section>
 
-      <!-- Histórico de utilização e cobranças (US 12) -->
-      <section id="view-payments" class="view">
+      <!-- Estafetas -->
+      <section id="view-couriers" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Estafetas</h1>
+            <p class="muted">Só estafetas ligados a uma empresa registada podem usar a frota.</p>
+          </div>
+        </header>
+
+        <div class="split">
+          <div class="card">
+            <div class="card-header"><h2>Nova empresa</h2></div>
+            <form id="createCompanyForm" class="form form-inline">
+              <label class="field field-grow"><span>Nome</span><input type="text" id="companyName" placeholder="EcoCargo Lda" required></label>
+              <button type="submit" class="btn btn-primary">Criar</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>Novo estafeta</h2></div>
+            <form id="createCourierForm" class="form form-grid">
+              <label class="field"><span>Nome</span><input type="text" id="courierName" required></label>
+              <label class="field"><span>Email</span><input type="email" id="courierEmail" required></label>
+              <label class="field"><span>Telefone</span><input type="text" id="courierPhone"></label>
+              <label class="field"><span>Empresa</span><select id="courierCompany"></select></label>
+              <div class="form-actions"><button type="submit" class="btn btn-primary">Criar estafeta</button></div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Estafetas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Contacto</th><th>Empresa</th></tr></thead>
+            <tbody id="couriersTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Empresas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Estafetas</th><th></th></tr></thead>
+            <tbody id="companiesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Técnico: execução de ordens de trabalho (US04) -->
+      <section id="view-technician" class="view">
         <header class="page-header">
           <div>
             <h1>Histórico</h1>

@@ -249,6 +249,7 @@ public class BikeService {
     private boolean isAvailableForReservation(Bike bike) {
         return bike.isActive() && bike.getStatus() == BikeStatus.AVAILABLE
                 && policyService.isBatterySufficient(bike.getBatteryLevel())
+                && !bike.isFault()
                 && bike.getCurrentHub() != null;
     }
 

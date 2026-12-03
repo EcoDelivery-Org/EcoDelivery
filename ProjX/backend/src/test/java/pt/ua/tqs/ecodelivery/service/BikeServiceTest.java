@@ -283,6 +283,20 @@ class BikeServiceTest {
     }
 
     @Test
+    void faultBlocksAvailabilityAndCourierDiscoveryWithoutChangingLifecycle() {
+        when(bikeRepository.findById(100L)).thenReturn(Optional.of(testBike));
+        when(bikeRepository.findByStatus(BikeStatus.AVAILABLE)).thenReturn(List.of(testBike));
+        when(policyService.isBatterySufficient(95)).thenReturn(true);
+        testBike.setFault(true);
+        assertThat(bikeService.isAvailableForReservation(100L)).isFalse();
+        assertThat(bikeService.findBikes(null, BikeStatus.AVAILABLE)).isEmpty();
+        assertThat(testBike.getStatus()).isEqualTo(BikeStatus.AVAILABLE);
+        assertThat(testBike.isActive()).isTrue();
+        testBike.setFault(false);
+        assertThat(bikeService.isAvailableForReservation(100L)).isTrue();
+    }
+
+    @Test
     void missingBikeIsReportedForLifecycleOperations() {
         assertThatThrownBy(() -> bikeService.changeStatus(999L, BikeStatus.MAINTENANCE))
                 .isInstanceOf(ResourceNotFoundException.class);
