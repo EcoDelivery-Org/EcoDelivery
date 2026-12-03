@@ -153,6 +153,8 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .table td.actions { text-align: right; white-space: nowrap; }
 .table .sub { font-size: 12px; color: var(--muted); }
 .empty { text-align: center; color: var(--muted); padding: 28px 16px !important; }
+.telemetry-card { overflow-x: auto; }
+.telemetry-card .table { min-width: 760px; }
 
 /* ---------- Badges ---------- */
 .badge {

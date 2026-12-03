@@ -28,4 +28,6 @@ Set `TELEMETRY_HUB_ID` to an existing hub ID or leave it empty for null. Other s
 
 For low battery, set `TELEMETRY_BATTERY_LEVEL=10`. For a fault, set `TELEMETRY_FAULT=true`. Recreate the simulator container after changing settings.
 
-ECO-22 stores the latest reported fault flag only. ECO-19 will handle alerts and fault-related availability rules. The internal endpoint currently has no service authentication; restrict network access or add authentication before exposing it outside a trusted deployment network.
+ECO-22 stores the latest accepted state. ECO-19 / US05 derives active warnings from that state: battery below the configured `PolicyService` minimum produces `LOW_BATTERY`, and `fault=true` produces `HARDWARE_FAULT`. Both appear in the operator overview under **Telemetry Alerts**, refreshed every 10 seconds, and at `GET /api/operator/telemetry/alerts`. A newer sufficient battery or `fault=false` clears its corresponding warning. Low battery and faults prevent new reservations and exclude bikes from bookable discovery. Alerts do not automatically create maintenance tickets; operators can open one through the existing maintenance UI and API.
+
+The operator endpoint and internal telemetry endpoint currently have no role-based authentication. Restrict network access or add authorization before exposing them outside a trusted deployment network.

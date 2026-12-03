@@ -94,6 +94,15 @@ class SessionServiceReserveTest {
                 policyService, billingService, hubPort, StartFixtures.clockAt(now));
     }
 
+    @Test
+    void reportedFaultPreventsReservationWithoutChangingBikeState() {
+        bike.setFault(true);
+        assertThrows(BusinessRuleException.class,
+                () -> serviceAt(NOW).reserve(COURIER_ID, BIKE_ID, null, null));
+        assertEquals(BikeStatus.AVAILABLE, bike.getStatus());
+        verify(reservationRepository, never()).save(any(Reservation.class));
+    }
+
     // ---------------------------------------------------------------- US09: Success & Lock Vehicle State
 
     @Test
