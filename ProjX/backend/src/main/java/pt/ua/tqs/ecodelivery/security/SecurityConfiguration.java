@@ -38,6 +38,7 @@ import pt.ua.tqs.ecodelivery.repository.UserAccountRepository;
 public class SecurityConfiguration {
 
     @Bean
+    @SuppressWarnings("java:S4502")
     SecurityFilterChain securityFilterChain(HttpSecurity http,
             @Value("${ecodelivery.security.enabled:false}") boolean enabled) throws Exception {
         // API authentication uses explicit bearer tokens (never ambient cookies), so CSRF does not
