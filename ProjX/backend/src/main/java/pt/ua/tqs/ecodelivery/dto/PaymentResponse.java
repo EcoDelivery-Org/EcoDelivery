@@ -21,6 +21,6 @@ public record PaymentResponse(
         return new PaymentResponse(p.getId(),
                 p.getReservation() != null ? p.getReservation().getId() : null,
                 p.getCourier() != null ? p.getCourier().getId() : null,
-                p.getType(), p.getAmount(), p.getStatus(), p.getCreatedAt());
+                p.getType(), p.getAmount(), p.getStatus(), p.getFailureReason(), p.getCreatedAt());
     }
 }

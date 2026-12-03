@@ -60,8 +60,14 @@ public class ReservationController {
     /** POST /api/reservations/{id}/end?endHubId= */
     @PostMapping("/{id}/end")
     public ReservationResponse endSession(@PathVariable Long id, @RequestParam Long endHubId) {
-        AuthenticatedUser.requireReservation(sessionService.getReservation(id));
-        return toResponse(sessionService.endSession(id, endHubId));
+        Reservation reservation = sessionService.getReservation(id);
+        AuthenticatedUser.requireReservation(reservation);
+        if (reservation.getBike() == null) {
+            throw new IllegalStateException("Reservation " + id + " has no associated bike");
+        }
+        Reservation ended = sessionService.returnBike(endHubId, reservation.getBike().getId(),
+                reservation.getBike().getBatteryLevel());
+        return toResponse(ended);
     }
 
     /** POST /api/reservations/{id}/cancel */
