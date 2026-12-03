@@ -7,7 +7,10 @@ const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
 const DASHBOARD_REFRESH_MS = 10000;
 
-const state = { hubs: [], bikes: [], logs: [], reservations: [], tickets: [] };
+const state = {
+  hubs: [], bikes: [], logs: [], reservations: [],
+  tickets: [], couriers: [], companies: [], payments: []
+};
 let refreshTimer = null;
 let dashboardTimer = null;
 let dashboardLoading = false;
@@ -154,11 +157,16 @@ async function api(path, options = {}) {
 }
 
 async function refreshAll() {
-  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets()]);
+  // Couriers first: the reservation and payment lists depend on the selected courier.
+  await Promise.all([loadCouriers(), loadCompanies()]);
+  renderCouriers();
+  await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes
   renderTickets();        // depends on bikes
   renderTicketBikeSelect();
+  renderPayments();
+  renderCouriers();       // company names and courier counts
   renderStats();
   renderTechnician();
 }
@@ -700,26 +708,6 @@ function setupForms() {
     renderReservations();
   });
 
-  // US10 (path B): start using the selected e-bike now, without a prior reservation.
-  $('startImmediateBtn').addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    const courierId = parseInt($('reservationCourierId').value, 10);
-    const bikeId = parseInt($('reservationBikeId').value, 10);
-    if (Number.isNaN(courierId) || Number.isNaN(bikeId)) {
-      toast('Indique o estafeta e selecione uma e-bike.', 'error');
-      return;
-    }
-    btn.disabled = true;
-    await runAction(async () => {
-      const data = await api('/reservations/immediate', {
-        method: 'POST',
-        body: JSON.stringify({ courierId, bikeId })
-      });
-      toast(`Utilização #${data.id} iniciada.`, 'success');
-    });
-    btn.disabled = false;
-  });
-
   $('expireHoldsBtn').addEventListener('click', () => runAction(async () => {
     const expired = await api('/reservations/expire', { method: 'POST' });
     toast(expired.length ? `${expired.length} reserva(s) expirada(s).` : 'Nenhuma reserva expirada.');
@@ -908,24 +896,16 @@ function setupTableActions() {
     }
   });
 
-  $('ticketsTableBody').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button');
+  $('ticketsTableBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-assign]');
     if (!btn) return;
-    if (btn.dataset.ticketAssign) {
-      const tech = await askText('Atribuir técnico', 'Nome do técnico');
-      if (!tech) return;
-      runAction(async () => {
-        await api(`/maintenance/tickets/${btn.dataset.ticketAssign}/assign?technician=${encodeURIComponent(tech)}`, { method: 'PATCH' });
-        toast('Técnico atribuído.', 'success');
-      });
-    } else if (btn.dataset.ticketClose) {
-      const resolution = await askText('Fechar ticket', 'Resolução');
-      if (!resolution) return;
-      runAction(async () => {
-        await api(`/maintenance/tickets/${btn.dataset.ticketClose}/close?resolution=${encodeURIComponent(resolution)}`, { method: 'POST' });
-        toast('Ticket fechado. A e-bike voltou a estar disponível.', 'success');
-      });
-    }
+    const id = btn.dataset.assign;
+    const technician = document.querySelector(`[data-assign-input="${id}"]`).value.trim();
+    if (!technician) return toast('Indique o técnico.', 'error');
+    runAction(async () => {
+      await api(`/maintenance/tickets/${id}/assign?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
+      toast(`Ticket #${id} atribuído a ${technician}.`, 'success');
+    });
   });
 
   $('companiesTableBody').addEventListener('click', (e) => {
@@ -934,8 +914,8 @@ function setupTableActions() {
     const btn = e.target.closest('[data-company-delete]');
     if (!btn || !confirm('Apagar esta empresa?')) return;
     runAction(async () => {
-      await api(`/maintenance/tickets/${id}/assign?technician=${encodeURIComponent(technician)}`, { method: 'PATCH' });
-      toast(`Ticket #${id} atribuído a ${technician}.`, 'success');
+      await api(`/companies/${btn.dataset.companyDelete}`, { method: 'DELETE' });
+      toast('Empresa apagada.', 'success');
     });
   });
 
@@ -1065,51 +1045,6 @@ function setPolicyField(inputId, currentId, configuredValue, effectiveValue, uni
   $(currentId).textContent = configuredValue == null
     ? `Em vigor: ${displayedValue} (padrão da plataforma)`
     : `Em vigor: ${displayedValue} (valor da empresa)`;
-}
-
-// ================= Maintenance tickets =================
-function loadTickets() {
-  return safeLoad(async () => { state.tickets = await api('/maintenance/tickets'); }, 'tickets');
-}
-
-function loadFleet() {
-  return safeLoad(async () => { state.fleet = await api('/operator/fleet-status'); }, 'estado da frota');
-}
-
-function renderTickets() {
-  fillSelect('ticketBikeId', '<option value="">Selecione…</option>' +
-    state.bikes.filter(b => b.status !== 'RETIRED').map(b =>
-      `<option value="${b.id}">${esc(b.serialNumber)} · ${esc(b.model)}</option>`).join(''));
-
-  const filter = $('ticketStatusFilter').value;
-  const tickets = (filter ? state.tickets.filter(t => t.status === filter) : state.tickets)
-    .slice().sort((a, b) => String(b.openedAt).localeCompare(String(a.openedAt)));
-  const tbody = $('ticketsTableBody');
-  if (!tickets.length) return setEmpty(tbody, 7, 'Sem tickets.');
-
-  const now = Date.now();
-  tbody.innerHTML = tickets.map(t => {
-    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
-    const pr = TICKET_PRIORITY[t.priority] || { label: t.priority, cls: '' };
-    const bike = state.bikes.find(b => b.id === t.bikeId);
-    const overdue = t.status !== 'CLOSED' && t.slaDeadline && new Date(t.slaDeadline).getTime() < now;
-    let actions = '';
-    if (t.status !== 'CLOSED') {
-      actions = `<button class="btn btn-sm" data-ticket-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
-        <button class="btn btn-sm btn-primary" data-ticket-close="${t.id}">Fechar</button>`;
-    }
-    const sub = t.status === 'CLOSED' ? esc(t.resolution || '') : (t.technician ? `Técnico: ${esc(t.technician)}` : '');
-    return `
-      <tr>
-        <td>#${t.id}</td>
-        <td>${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}</td>
-        <td>${esc(t.description)}<div class="sub">${sub}</div></td>
-        <td><span class="badge ${pr.cls}">${pr.label}</span></td>
-        <td><span class="badge ${st.cls}">${st.label}</span></td>
-        <td class="${overdue ? 'overdue' : ''}">${fmtDateTime(t.slaDeadline)}${overdue ? '<div class="sub overdue">SLA ultrapassado</div>' : ''}</td>
-        <td class="actions">${actions}</td>
-      </tr>`;
-  }).join('');
 }
 
 // ================= Payments =================

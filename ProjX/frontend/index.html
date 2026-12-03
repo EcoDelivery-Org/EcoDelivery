@@ -340,6 +340,70 @@
         </div>
       </section>
 
+      <!-- Pagamentos -->
+      <section id="view-payments" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Pagamentos</h1>
+            <p class="muted">Caução, horas extra e reembolsos por estafeta.</p>
+          </div>
+          <select id="paymentCourierId" class="select-sm"></select>
+        </header>
+
+        <div class="card">
+          <table class="table">
+            <thead><tr><th>#</th><th>Data</th><th>Reserva</th><th>Tipo</th><th>Valor</th><th>Estado</th></tr></thead>
+            <tbody id="paymentsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Estafetas -->
+      <section id="view-couriers" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Estafetas</h1>
+            <p class="muted">Só estafetas ligados a uma empresa registada podem usar a frota.</p>
+          </div>
+        </header>
+
+        <div class="split">
+          <div class="card">
+            <div class="card-header"><h2>Nova empresa</h2></div>
+            <form id="createCompanyForm" class="form form-inline">
+              <label class="field field-grow"><span>Nome</span><input type="text" id="companyName" placeholder="EcoCargo Lda" required></label>
+              <button type="submit" class="btn btn-primary">Criar</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-header"><h2>Novo estafeta</h2></div>
+            <form id="createCourierForm" class="form form-grid">
+              <label class="field"><span>Nome</span><input type="text" id="courierName" required></label>
+              <label class="field"><span>Email</span><input type="email" id="courierEmail" required></label>
+              <label class="field"><span>Telefone</span><input type="text" id="courierPhone"></label>
+              <label class="field"><span>Empresa</span><select id="courierCompany"></select></label>
+              <div class="form-actions"><button type="submit" class="btn btn-primary">Criar estafeta</button></div>
+            </form>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Estafetas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Contacto</th><th>Empresa</th></tr></thead>
+            <tbody id="couriersTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Empresas</h2></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Estafetas</th><th></th></tr></thead>
+            <tbody id="companiesTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Auditoria -->
       <section id="view-logs" class="view">
         <header class="page-header">
@@ -391,6 +455,20 @@
       <div class="form-actions">
         <button type="button" class="btn" data-close="hubEditDialog">Cancelar</button>
         <button type="submit" class="btn btn-primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="completeDialog" class="dialog">
+    <form method="dialog" class="form" id="completeForm">
+      <h2>Concluir intervenção</h2>
+      <label class="field"><span>Trabalho realizado</span><input type="text" id="completeResolution" required></label>
+      <label class="field"><span>Peças substituídas</span><input type="text" id="completeParts" placeholder="Opcional"></label>
+      <label class="field"><span>Bateria medida (%)</span><input type="number" id="completeBattery" min="0" max="100" placeholder="Opcional"></label>
+      <label class="field"><span><input type="checkbox" id="completeFault"> Avaria resolvida na e-bike</span></label>
+      <div class="form-actions">
+        <button value="cancel" class="btn" formnovalidate>Cancelar</button>
+        <button value="ok" class="btn btn-primary">Concluir ticket</button>
       </div>
     </form>
   </dialog>

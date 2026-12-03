@@ -218,3 +218,6 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .dialog h2 { margin-bottom: 12px; }
 .table td.actions select { margin-right: 6px; }
 .overdue { color: var(--danger); font-weight: 500; }
+
+.inline-assign { display: flex; gap: 6px; align-items: center; }
+.inline-assign input { min-width: 130px; }
