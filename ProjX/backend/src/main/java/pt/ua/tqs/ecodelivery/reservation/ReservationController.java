@@ -103,17 +103,6 @@ public class ReservationController {
     }
 
     private ReservationResponse toResponse(Reservation r) {
-        return new ReservationResponse(
-                r.getId(),
-                r.getCourier() != null ? r.getCourier().getId() : null,
-                r.getBike() != null ? r.getBike().getId() : null,
-                r.getStartHub() != null ? r.getStartHub().getId() : null,
-                r.getEndHub() != null ? r.getEndHub().getId() : null,
-                r.getPlannedStart(),
-                r.getPlannedEnd(),
-                r.getActualStart(),
-                r.getActualEnd(),
-                r.getStatus()
-        );
+        return ReservationResponse.from(r);
     }
 }

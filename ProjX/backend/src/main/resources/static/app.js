@@ -5,6 +5,7 @@ const API_BASE = window.location.protocol === 'file:'
 
 const SESSION_KEY = 'ecodelivery.user';
 const REFRESH_MS = 15000;
+const TELEMETRY_REFRESH_MS = 10000;
 const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
@@ -12,6 +13,8 @@ const state = {
   tickets: [], couriers: [], companies: [], payments: []
 };
 let refreshTimer = null;
+let telemetryTimer = null;
+let telemetryLoading = false;
 let dashboardTimer = null;
 let dashboardLoading = false;
 
@@ -46,7 +49,7 @@ const TICKET_PRIORITY = {
   HIGH:   { label: 'Alta',  cls: 'badge-danger' }
 };
 
-const PAYMENT_TYPE = { DEPOSIT: 'Caução', OVERTIME: 'Horas extra', REFUND: 'Reembolso' };
+const PAYMENT_TYPE = { DEPOSIT: 'Caução', OVERTIME: 'Penalização', REFUND: 'Reembolso', USAGE: 'Taxa de utilização' };
 
 const PAYMENT_STATUS = {
   PENDING:   { label: 'Pendente', cls: 'badge-warning' },
@@ -78,6 +81,8 @@ function logout() {
   clearInterval(refreshTimer);
   clearInterval(dashboardTimer);
   refreshTimer = null;
+  clearInterval(telemetryTimer);
+  telemetryTimer = null;
   dashboardTimer = null;
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
@@ -85,6 +90,7 @@ function logout() {
 
 let appInitialised = false;
 function enterApp(email) {
+  clearInterval(refreshTimer);
   $('userEmail').textContent = email;
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
@@ -134,7 +140,12 @@ function showView(name) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
-  if (name === 'overview' && !wasOverview) refreshDashboard();
+  clearInterval(telemetryTimer);
+  telemetryTimer = null;
+  if (name === 'overview' && !$('appView').classList.contains('hidden')) {
+    loadTelemetryAlerts();
+    telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
+  }
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
   if (name === 'hubs' && map.instance) {
@@ -162,7 +173,7 @@ async function refreshAll() {
   renderCouriers();
   await Promise.all([loadHubs(), loadBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
   renderBikes();          // depends on hubs
-  renderReservations();   // depends on bikes
+  renderReservations();   // depends on bikes and couriers
   renderTickets();        // depends on bikes
   renderTicketBikeSelect();
   renderPayments();
@@ -323,6 +334,14 @@ function loadBikes() {
   return safeLoad(async () => { state.bikes = await api('/bikes'); }, 'e-bikes');
 }
 
+function loadBookableBikes() {
+  return api('/bikes?status=AVAILABLE').then(bikes => { state.bookableBikes = bikes; })
+    .catch(err => {
+      console.error('Erro a carregar e-bikes disponíveis:', err);
+      state.bookableBikes = [];
+    });
+}
+
 function renderBikes() {
   const tbody = $('bikesTableBody');
   const filter = $('bikeStatusFilter').value;
@@ -364,7 +383,7 @@ function renderBikes() {
 function renderReservationBikeSelect() {
   const select = $('reservationBikeId');
   const current = select.value;
-  const available = state.bikes.filter(b => b.status === 'AVAILABLE' && b.active);
+  const available = state.bookableBikes;
   select.innerHTML = '<option value="">Selecione…</option>' + available.map(b =>
     `<option value="${b.id}">${esc(b.serialNumber)} · ${b.batteryLevel}% · ${esc(hubName(b.hubId))}</option>`
   ).join('');
@@ -393,9 +412,6 @@ function renderReservations() {
     if (r.status === 'RESERVED') {
       actions = `<button class="btn btn-sm" data-res-start="${r.id}" data-courier="${r.courierId}">Iniciar</button>
          <button class="btn btn-sm btn-danger" data-res-cancel="${r.id}">Cancelar</button>`;
-    } else if (r.status === 'IN_USE') {
-      actions = `<select class="select-sm" data-end-hub-for="${r.id}">${hubOptions()}</select>
-         <button class="btn btn-sm btn-primary" data-res-end="${r.id}">Terminar</button>`;
     }
     return `
       <tr>
@@ -495,8 +511,44 @@ function renderLogs() {
 }
 
 // ================= Stats =================
+async function loadTelemetryAlerts() {
+  if (telemetryLoading || !$('view-overview').classList.contains('active')
+      || $('appView').classList.contains('hidden')) return;
+  telemetryLoading = true;
+  const tbody = $('telemetryAlertsBody');
+  try {
+    const alerts = await api('/operator/telemetry/alerts');
+    if (!$('view-overview').classList.contains('active') || $('appView').classList.contains('hidden')) return;
+    if (!alerts.length) return setEmpty(tbody, 7, 'No active telemetry alerts.');
+    tbody.innerHTML = alerts.map(a => {
+      const fault = a.type === 'HARDWARE_FAULT';
+      const label = fault ? 'Falha de hardware' : 'Bateria baixa';
+      const badge = fault ? 'badge-danger' : 'badge-warning';
+      return `<tr>
+        <td><strong>${esc(a.serialNumber || `E-Bike #${a.bikeId}`)}</strong><div class="sub">#${a.bikeId}</div></td>
+        <td><span class="badge ${badge}">${label}</span></td>
+        <td>${esc(a.message)}</td>
+        <td>${a.batteryLevel == null ? '—' : `${a.batteryLevel}%`}</td>
+        <td>${esc(a.hubName || (a.hubId ? `Hub #${a.hubId}` : '—'))}</td>
+        <td>${fmtDateTime(a.timestamp)}</td>
+        <td class="actions">${fault ? `<button class="btn btn-sm" data-alert-ticket="${a.bikeId}">Abrir ticket</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+  } catch (err) {
+    if (!$('view-overview').classList.contains('active') || $('appView').classList.contains('hidden')) return;
+    console.error('Erro a carregar alertas de telemetria:', err);
+    setEmpty(tbody, 7, 'Não foi possível atualizar os alertas de telemetria.');
+  } finally {
+    telemetryLoading = false;
+  }
+}
+
 function renderStats() {
   $('statHubCount').textContent = state.hubs.length;
+  $('statBikeCount').textContent = state.bikes.length;
+  $('statAvailableBikes').textContent = state.bookableBikes.length;
+  $('statReservedBikes').textContent = count('RESERVED');
+  $('statMaintenanceBikes').textContent = count('MAINTENANCE');
 }
 
 // Dashboard requests are independent so one failing section keeps the others usable.
@@ -656,9 +708,31 @@ function setupForms() {
     toast(`Estafeta "${c.name}" criado.`, 'success');
   });
 
-  $('paymentCourierId').addEventListener('change', async () => {
-    await loadPayments();
-    renderPayments();
+  $('paymentCourierId').addEventListener('change', reloadHistory);
+  $('historyFilterForm').addEventListener('submit', (e) => { e.preventDefault(); reloadHistory(); });
+  $('historyToday').addEventListener('click', () => {
+    const today = localDate(new Date());
+    $('historyFrom').value = today;
+    $('historyTo').value = today;
+    reloadHistory();
+  });
+  $('historyClear').addEventListener('click', () => {
+    $('historyFrom').value = '';
+    $('historyTo').value = '';
+    reloadHistory();
+  });
+  document.querySelectorAll('[data-export]').forEach(btn => btn.addEventListener('click', () => {
+    const courierId = $('paymentCourierId').value;
+    if (!courierId) return toast('Escolha um estafeta.', 'error');
+    window.location.href = `${API_BASE}/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`;
+  }));
+  // A trip row expands to show each of its charges (DEC-29)
+  $('paymentsTableBody').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-trip]');
+    if (!row) return;
+    const details = document.querySelector(`[data-trip-details="${row.dataset.trip}"]`);
+    details.hidden = !details.hidden;
+    row.classList.toggle('expanded', !details.hidden);
   });
 
   handleForm('bikeEditForm', async () => {
@@ -832,6 +906,19 @@ function setupTechnician() {
 
 // ================= Table actions (event delegation) =================
 function setupTableActions() {
+  $('telemetryAlertsBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-alert-ticket]');
+    if (!btn) return;
+    renderTicketBikeSelect();
+    if (![...$('ticketBike').options].some(o => o.value === btn.dataset.alertTicket)) {
+      toast('Esta e-bike não está disponível para abrir um ticket.', 'error');
+      return;
+    }
+    $('ticketBike').value = btn.dataset.alertTicket;
+    $('ticketFormCard').classList.remove('hidden');
+    showView('maintenance');
+    $('ticketDescription').focus();
+  });
   $('hubsTableBody').addEventListener('click', (e) => {
     const btn = e.target.closest('button');
     if (btn?.dataset.hubEdit) return openHubEdit(Number(btn.dataset.hubEdit));
@@ -885,13 +972,6 @@ function setupTableActions() {
       runAction(async () => {
         await api(`/reservations/${btn.dataset.resStart}/start?courierId=${btn.dataset.courier}`, { method: 'POST' });
         toast(`Reserva #${btn.dataset.resStart} iniciada.`, 'success');
-      });
-    } else if (btn.dataset.resEnd) {
-      const hubId = btn.parentElement.querySelector(`[data-end-hub-for="${btn.dataset.resEnd}"]`).value;
-      if (!hubId) return toast('Escolha o hub onde a e-bike é devolvida.', 'error');
-      runAction(async () => {
-        await api(`/reservations/${btn.dataset.resEnd}/end?endHubId=${hubId}`, { method: 'POST' });
-        toast(`Sessão #${btn.dataset.resEnd} terminada. Caução reembolsada.`, 'success');
       });
     }
   });
@@ -1048,43 +1128,136 @@ function setPolicyField(inputId, currentId, configuredValue, effectiveValue, uni
 }
 
 // ================= Payments =================
-async function loadPayments() {
-  const courierId = $('paymentCourierId').value;
-  if (!courierId) { state.payments = []; return; }
-  try {
-    state.payments = await api(`/payments?courierId=${encodeURIComponent(courierId)}`);
-  } catch {
-    state.payments = [];
-  }
+// ================= Maintenance tickets =================
+function loadTickets() {
+  return safeLoad(async () => { state.tickets = await api('/maintenance/tickets'); }, 'tickets');
 }
 
-function renderPayments() {
-  const tbody = $('paymentsTableBody');
-  if (!state.payments.length) return setEmpty(tbody, 6, 'Sem pagamentos para este estafeta.');
-  tbody.innerHTML = state.payments.map(p => {
-    const st = PAYMENT_STATUS[p.status] || { label: p.status, cls: '' };
-    const sign = p.type === 'REFUND' ? '+' : '−';
+function loadFleet() {
+  return safeLoad(async () => { state.fleet = await api('/operator/fleet-status'); }, 'estado da frota');
+}
+
+function renderTickets() {
+  fillSelect('ticketBikeId', '<option value="">Selecione…</option>' +
+    state.bikes.filter(b => b.status !== 'RETIRED').map(b =>
+      `<option value="${b.id}">${esc(b.serialNumber)} · ${esc(b.model)}</option>`).join(''));
+
+  const filter = $('ticketStatusFilter').value;
+  const tickets = (filter ? state.tickets.filter(t => t.status === filter) : state.tickets)
+    .slice().sort((a, b) => String(b.openedAt).localeCompare(String(a.openedAt)));
+  const tbody = $('ticketsTableBody');
+  if (!tickets.length) return setEmpty(tbody, 7, 'Sem tickets.');
+
+  const now = Date.now();
+  tbody.innerHTML = tickets.map(t => {
+    const st = TICKET_STATUS[t.status] || { label: t.status, cls: '' };
+    const pr = TICKET_PRIORITY[t.priority] || { label: t.priority, cls: '' };
+    const bike = state.bikes.find(b => b.id === t.bikeId);
+    const overdue = t.status !== 'CLOSED' && t.slaDeadline && new Date(t.slaDeadline).getTime() < now;
+    let actions = '';
+    if (t.status !== 'CLOSED') {
+      actions = `<button class="btn btn-sm" data-ticket-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
+        <button class="btn btn-sm btn-primary" data-ticket-close="${t.id}">Fechar</button>`;
+    }
+    const sub = t.status === 'CLOSED' ? esc(t.resolution || '') : (t.technician ? `Técnico: ${esc(t.technician)}` : '');
     return `
       <tr>
-        <td>#${p.id}</td>
-        <td class="sub">${fmtDateTime(p.createdAt)}</td>
-        <td>${p.reservationId ? `#${p.reservationId}` : '—'}</td>
-        <td>${PAYMENT_TYPE[p.type] || esc(p.type)}</td>
-        <td>${sign} ${Number(p.amount).toFixed(2)} €</td>
+        <td>#${t.id}</td>
+        <td>${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}</td>
+        <td>${esc(t.description)}<div class="sub">${sub}</div></td>
+        <td><span class="badge ${pr.cls}">${pr.label}</span></td>
         <td><span class="badge ${st.cls}">${st.label}</span></td>
+        <td class="${overdue ? 'overdue' : ''}">${fmtDateTime(t.slaDeadline)}${overdue ? '<div class="sub overdue">SLA ultrapassado</div>' : ''}</td>
+        <td class="actions">${actions}</td>
       </tr>`;
   }).join('');
 }
 
-// ================= Edit dialogs =================
-// Options for choosing the hub where a session ends (only hubs with free space).
-function hubOptions() {
-  return '<option value="">Hub de devolução…</option>' + state.hubs
-    .filter(h => h.availableCapacity > 0)
-    .map(h => `<option value="${h.id}">${esc(h.name)} (${h.currentBikes}/${h.capacity})</option>`)
-    .join('');
+// ================= History (US 12) =================
+// Trips (completed sessions) with their itemized charges, the session in use and the owed amount.
+async function loadPayments() {
+  const courierId = $('paymentCourierId').value;
+  if (!courierId) { state.history = null; return; }
+  try {
+    state.history = await api(`/couriers/${encodeURIComponent(courierId)}/history?${historyQuery()}`);
+  } catch (e) {
+    state.history = null;
+    toast(e.message, 'error');
+  }
 }
 
+async function reloadHistory() {
+  await loadPayments();
+  renderPayments();
+}
+
+// Query string for the chosen range (DEC-34); without dates the backend uses the last 6 months.
+function historyQuery(extra = {}) {
+  const params = new URLSearchParams(extra);
+  if ($('historyFrom').value) params.set('from', $('historyFrom').value);
+  if ($('historyTo').value) params.set('to', $('historyTo').value);
+  return params.toString();
+}
+
+function renderPayments() {
+  const tbody = $('paymentsTableBody');
+  const h = state.history;
+  renderHistorySummary(h);
+  if (!h || !h.trips.length) return setEmpty(tbody, 10, 'Sem viagens neste período.');
+  tbody.innerHTML = h.trips.map(t => `
+      <tr class="trip-row" data-trip="${t.id}">
+        <td>#${t.id}</td>
+        <td>${fmtDateTime(t.start)}</td>
+        <td>${fmtDateTime(t.end)}</td>
+        <td>${esc(t.duration)}</td>
+        <td>#${t.startHubId}</td>
+        <td>#${t.endHubId}</td>
+        <td>${esc(t.bikeSerialNumber)}</td>
+        <td>${fmtMoney(t.usageFee)}</td>
+        <td>${t.penalty == null ? '—' : fmtMoney(t.penalty)}</td>
+        <td><strong>${fmtMoney(t.total)}</strong></td>
+      </tr>
+      <tr class="trip-details" data-trip-details="${t.id}" hidden>
+        <td colspan="10">${renderCharges(t.charges)}</td>
+      </tr>`).join('');
+}
+
+function renderHistorySummary(h) {
+  const box = $('historySummary');
+  if (!h) { box.innerHTML = ''; return; }
+  const owed = `<span class="${h.owedLimitReached ? 'overdue' : ''}">Em dívida: ${fmtMoney(h.owedAmount)}</span>`
+    + (h.owedLimitReached ? ' <span class="badge badge-danger">Limite atingido: pague antes de voltar a usar uma e-bike</span>' : '');
+  const current = h.currentSession
+    ? `Sessão em curso: #${h.currentSession.id}, e-bike #${h.currentSession.bikeId}, desde ${fmtDateTime(h.currentSession.actualStart)}`
+    : 'Sem sessão em curso.';
+  box.innerHTML = `<div>${owed}</div><div class="sub">${current}</div>`
+    + `<div class="sub">Período: ${h.from} a ${h.to} · ${h.trips.length} viagem(ns)</div>`;
+}
+
+function renderCharges(charges) {
+  if (!charges.length) return '<span class="sub">Sem cobranças.</span>';
+  return `<table class="table charges"><tbody>${charges.map(p => {
+    const st = PAYMENT_STATUS[p.status] || { label: p.status, cls: '' };
+    const sign = p.type === 'REFUND' ? '+' : '−';
+    return `<tr>
+        <td>${PAYMENT_TYPE[p.type] || esc(p.type)}</td>
+        <td class="sub">${fmtDateTime(p.createdAt)}</td>
+        <td>${sign} ${fmtMoney(p.amount)}</td>
+        <td><span class="badge ${st.cls}">${st.label}</span></td>
+      </tr>`;
+  }).join('')}</tbody></table>`;
+}
+
+function fmtMoney(amount) {
+  return `${Number(amount).toFixed(2)} €`;
+}
+
+// yyyy-mm-dd in the browser's local time (the platform's time, DEC-36)
+function localDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ================= Edit dialogs =================
 function openBikeEdit(id) {
   const b = state.bikes.find(x => x.id === id);
   if (!b) return;

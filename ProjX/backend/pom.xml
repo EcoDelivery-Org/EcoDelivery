@@ -26,6 +26,7 @@
         <rest-assured.version>6.0.1</rest-assured.version>
         <cucumber.version>8.0.4</cucumber.version>
         <jacoco.version>0.8.15</jacoco.version>
+        <openpdf.version>1.3.30</openpdf.version>
         <sonar-maven-plugin.version>5.8.0.7211</sonar-maven-plugin.version>
         <dependency-check.version>12.1.0</dependency-check.version>
 
@@ -88,6 +89,12 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+        <!-- US 12: PDF export of the usage history -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>${openpdf.version}</version>
         </dependency>
 
         <!-- Test: unit and slice tests (*Test, Surefire) -->

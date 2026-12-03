@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.reservation;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -7,6 +8,8 @@ import java.util.Objects;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
 import pt.ua.tqs.ecodelivery.exception.DepositFailedException;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
@@ -43,7 +46,7 @@ public class SessionService {
     private final HubPort hubPort;
     private final Clock clock;
 
-    /** Kept for backwards compatibility; {@link #endSession} needs the hub repository of the other constructor. */
+    /** Kept for backwards compatibility; {@link #returnBike} needs the hub repository of the other constructor. */
     public SessionService(ReservationRepository reservationRepository, CourierRepository courierRepository,
                           BikeRepository bikeRepository, PolicyService policyService,
                           BillingService billingService, HubPort hubPort, Clock clock) {
@@ -87,6 +90,7 @@ public class SessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
 
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
         long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
         if (!policyService.canCourierReserve(courierId, active)) {
             throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
@@ -145,6 +149,7 @@ public class SessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
 
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
         long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
         if (!policyService.canCourierReserve(courierId, active)) {
             throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
@@ -196,6 +201,7 @@ public class SessionService {
             throw new BusinessRuleException("Reservation " + reservationId + " can only be started around " + reservation.getPlannedStart());
         }
         checkCourierIsEligible(courier);
+        checkCourierOwesLessThanTheLimit(courierId);
 
         Bike bike = reservation.getBike();
         checkBikeCanBeUsed(bike);
@@ -206,36 +212,49 @@ public class SessionService {
         return start(reservation, bike, now, false);
     }
 
-    /** Ends a session at a hub: bike becomes AVAILABLE there, overtime is billed and the deposit refunded. */
+    /**
+     * US 11: a dock reports that a bike was returned to a hub (DEC-10), and the bike's session in
+     * use ends there.
+     *
+     * <p>All checks run first, so a rejected return changes nothing (PROP-10); then the session
+     * ends, the bike becomes AVAILABLE at the hub with the reported battery (DEC-15) unless it was
+     * sent to maintenance during the session (DEC-27), the usage fee
+     * is charged (DEC-19) and the deposit refunded (DEC-18); the hub locks the bike only once all
+     * of this is committed (DEC-16, PROP-11).
+     */
     @Transactional
-    public Reservation endSession(Long reservationId, Long endHubId) {
-        Reservation reservation = reservationRepository.findById(reservationId)
-                .orElseThrow(() -> new ResourceNotFoundException("Reservation " + reservationId + " not found"));
-        if (reservation.getStatus() != ReservationStatus.IN_USE) {
-            throw new BusinessRuleException("Reservation " + reservationId + " is not in use (" + reservation.getStatus() + ")");
+    public Reservation returnBike(Long hubId, Long bikeId, int batteryLevel) {
+        if (batteryLevel < 0 || batteryLevel > 100) {
+            throw new IllegalArgumentException("Battery level must be between 0 and 100, was " + batteryLevel);
         }
-        Hub endHub = hubRepository.findById(endHubId)
-                .orElseThrow(() -> new ResourceNotFoundException("Hub " + endHubId + " not found"));
-        if (bikeRepository.countByCurrentHubId(endHubId) >= endHub.getCapacity()) {
-            throw new BusinessRuleException("Hub '" + endHub.getName() + "' is at maximum capacity (" + endHub.getCapacity() + ")");
+        Hub hub = hubRepository.findById(hubId)
+                .orElseThrow(() -> new ResourceNotFoundException("Hub " + hubId + " not found"));
+        Bike bike = bikeRepository.findById(bikeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
+        Reservation session = reservationRepository.findByBikeIdAndStatus(bikeId, ReservationStatus.IN_USE)
+                .stream().findFirst()
+                .orElseThrow(() -> new BusinessRuleException("Bike " + bikeId + " has no session in use"));
+        checkHubHasRoom(hub);
+
+        session.setEndHub(hub);
+        session.setActualEnd(LocalDateTime.now(clock));
+        session.setStatus(ReservationStatus.COMPLETED);
+        bike.setCurrentHub(hub);
+        // DEC-27: a bike sent to maintenance during its session stays there, so it cannot be booked
+        if (bike.getStatus() != BikeStatus.MAINTENANCE) {
+            bike.setStatus(BikeStatus.AVAILABLE);
         }
-
-        LocalDateTime now = LocalDateTime.now(clock);
-        reservation.setEndHub(endHub);
-        reservation.setActualEnd(now);
-        reservation.setStatus(ReservationStatus.COMPLETED);
-
-        Bike bike = reservation.getBike();
-        bike.setCurrentHub(endHub);
-        bike.setStatus(BikeStatus.AVAILABLE);
+        bike.setBatteryLevel(batteryLevel);
+        Reservation completed = reservationRepository.save(session);
         bikeRepository.save(bike);
-        Reservation saved = reservationRepository.save(reservation);
 
-        billingService.chargeOvertime(saved);
+        billingService.chargeUsage(completed);
         if (policyService.isDepositRequired()) {
-            billingService.refundDeposit(saved);
+            billingService.refundDeposit(completed);
         }
-        return saved;
+
+        afterCommit(() -> hubPort.lockBike(hub.getId(), bike.getId()));
+        return completed;
     }
 
     /**
@@ -313,10 +332,46 @@ public class SessionService {
         }
     }
 
-    /** BR2, BR1 and PROP-2: the bike must be in service, charged enough and parked at a hub. */
+    /**
+     * PROP-11: runs {@code action} once the current transaction has committed, so a rolled-back
+     * change never reaches the hub. Without a transaction (e.g. plain unit tests) it runs now.
+     */
+    private static void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
+    }
+
+    /** BR5/DEC-13: a bike can be returned only while the hub holds fewer bikes than its capacity. */
+    private void checkHubHasRoom(Hub hub) {
+        if (bikeRepository.countByCurrentHubId(hub.getId()) >= hub.getCapacity()) {
+            throw new BusinessRuleException("Hub '" + hub.getName() + "' is at maximum capacity (" + hub.getCapacity() + ")");
+        }
+    }
+
+    /** DEC-33: a courier who owes the limit or more must pay before using the fleet again. */
+    private void checkCourierOwesLessThanTheLimit(Long courierId) {
+        BigDecimal owed = billingService.getOwedAmount(courierId);
+        if (!policyService.isOwedAmountAllowed(owed)) {
+            throw new BusinessRuleException("Courier " + courierId + " owes " + owed
+                    + " €; the amount owed must be paid before using a bike");
+        }
+    }
+
+        /** BR2, BR1 and PROP-2: the bike must be in service, charged enough and parked at a hub. */
     private void checkBikeCanBeUsed(Bike bike) {
         if (!bike.isActive() || bike.getStatus() == BikeStatus.MAINTENANCE || bike.getStatus() == BikeStatus.RETIRED) {
             throw new BusinessRuleException("Bike " + bike.getId() + " is out of service");
+        }
+        if (bike.isFault()) {
+            throw new BusinessRuleException("Bike " + bike.getId() + " has a reported hardware fault");
         }
         if (!policyService.isBatterySufficient(bike.getBatteryLevel())) {
             throw new BusinessRuleException("Bike " + bike.getId() + " has " + bike.getBatteryLevel()

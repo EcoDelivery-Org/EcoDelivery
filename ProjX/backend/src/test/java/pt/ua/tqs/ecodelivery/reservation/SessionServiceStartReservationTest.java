@@ -339,4 +339,18 @@ class SessionServiceStartReservationTest {
         verify(billingService, never()).chargeDeposit(any());
         verify(hubPort).releaseBike(HUB_ID, BIKE_ID);
     }
+
+    // ---------------------------------------------------------------- DEC-33: owed amount (US 12)
+
+    @Test
+    @DisplayName("DEC-33: a courier who owes 10 € or more cannot start his reservation")
+    void courierOwingTheLimitCannotStartHisReservation() {
+        when(billingService.getOwedAmount(COURIER_ID)).thenReturn(new BigDecimal("10.00"));
+        SessionService service = serviceAt(NOW);
+
+        assertThrows(BusinessRuleException.class, () -> service.startSession(RESERVATION_ID, COURIER_ID));
+
+        assertNothingChanged(BikeStatus.RESERVED);
+        verify(billingService, never()).chargeDeposit(any());
+    }
 }

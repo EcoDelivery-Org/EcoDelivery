@@ -17,6 +17,7 @@ import static pt.ua.tqs.ecodelivery.reservation.StartFixtures.NOW;
 import static pt.ua.tqs.ecodelivery.reservation.StartFixtures.RESERVATION_ID;
 
 import java.time.Duration;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -91,6 +92,15 @@ class SessionServiceReserveTest {
     private SessionService serviceAt(LocalDateTime now) {
         return new SessionService(reservationRepository, courierRepository, bikeRepository,
                 policyService, billingService, hubPort, StartFixtures.clockAt(now));
+    }
+
+    @Test
+    void reportedFaultPreventsReservationWithoutChangingBikeState() {
+        bike.setFault(true);
+        assertThrows(BusinessRuleException.class,
+                () -> serviceAt(NOW).reserve(COURIER_ID, BIKE_ID, null, null));
+        assertEquals(BikeStatus.AVAILABLE, bike.getStatus());
+        verify(reservationRepository, never()).save(any(Reservation.class));
     }
 
     // ---------------------------------------------------------------- US09: Success & Lock Vehicle State
@@ -318,5 +328,19 @@ class SessionServiceReserveTest {
         List<Reservation> found = service.findByCourier(COURIER_ID);
         assertEquals(1, found.size());
         assertEquals(res, found.getFirst());
+    }
+
+    // ---------------------------------------------------------------- DEC-33: owed amount (US 12)
+
+    @Test
+    @DisplayName("DEC-33: a courier who owes 10 € or more cannot reserve a bike")
+    void courierOwingTheLimitCannotReserve() {
+        when(billingService.getOwedAmount(COURIER_ID)).thenReturn(new BigDecimal("10.00"));
+        SessionService service = serviceAt(NOW);
+
+        assertThrows(BusinessRuleException.class, () -> service.reserve(COURIER_ID, BIKE_ID, null, null));
+
+        assertEquals(BikeStatus.AVAILABLE, bike.getStatus(), "the bike must stay available");
+        verify(reservationRepository, never()).save(any());
     }
 }

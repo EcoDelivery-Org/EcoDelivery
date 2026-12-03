@@ -13,4 +13,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     List<Payment> findByCourierIdOrderByCreatedAtDesc(Long courierId);
 
     List<Payment> findByReservationIdAndTypeAndStatus(Long reservationId, PaymentType type, PaymentStatus status);
+
+    List<Payment> findByReservationIdOrderByCreatedAtAsc(Long reservationId);
+
+    List<Payment> findByCourierIdAndStatus(Long courierId, PaymentStatus status);
 }

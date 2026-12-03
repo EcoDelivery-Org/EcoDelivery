@@ -105,6 +105,18 @@ class PolicyServiceTest {
         assertEquals(expected, policy.canCourierReserve(10L, activeReservations));
     }
 
+    @ParameterizedTest(name = "owing {0} € -> may use the fleet: {1}")
+    @CsvSource({
+            "0.00,  true",
+            "9.99,  true",   // DEC-33, boundary: just under the limit
+            "10.00, false",  // DEC-33, boundary: reaching the limit blocks
+            "25.00, false"
+    })
+    @DisplayName("DEC-33: a courier who owes 10 € or more cannot reserve or start a session")
+    void owedAmountLimit(BigDecimal owed, boolean expected) {
+        assertEquals(expected, policy.isOwedAmountAllowed(owed));
+    }
+
     @Test
     @DisplayName("DEC-1: the maximum duration is the value configured by the client")
     void maximumDurationIsTheConfiguredValue() {
