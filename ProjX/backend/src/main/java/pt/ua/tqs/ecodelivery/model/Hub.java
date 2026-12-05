@@ -88,6 +88,16 @@ public class Hub {
         this.capacity = capacity;
     }
 
+    /** Great-circle (haversine) distance, in metres, from the hub to a point (US11 geofence). */
+    public double distanceMetersTo(double lat, double lon) {
+        double dLat = Math.toRadians(lat - latitude);
+        double dLon = Math.toRadians(lon - longitude);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(latitude)) * Math.cos(Math.toRadians(lat))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * 6_371_000.0 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
     public double getBoundaryRadiusMeters() {
         return boundaryRadiusMeters;
     }

@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.payment;
 
+import org.springframework.web.bind.annotation.PostMapping;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,6 +35,13 @@ public class PaymentController {
         Payment payment = billingService.getPayment(id);
         AuthenticatedUser.requirePayment(payment);
         return toResponse(payment);
+    }
+
+    /** POST /api/payments/{id}/retry - pay a failed usage fee or penalty */
+    @PostMapping("/{id}/retry")
+    public PaymentResponse retry(@PathVariable Long id) {
+        AuthenticatedUser.requirePayment(billingService.getPayment(id));
+        return toResponse(billingService.retry(id));
     }
 
     private PaymentResponse toResponse(Payment p) {

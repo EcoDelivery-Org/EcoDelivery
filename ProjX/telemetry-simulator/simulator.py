@@ -26,6 +26,7 @@ def configuration(env=os.environ):
     return {
         "url": env.get("TELEMETRY_BACKEND_URL", "http://backend:8080/api/telemetry"),
         "ids": ids, "battery": battery, "interval": interval, "hub": hub,
+        "api_key": env.get("TELEMETRY_API_KEY", "").strip(),
         "locked": boolean(env.get("TELEMETRY_LOCKED", "true")),
         "fault": boolean(env.get("TELEMETRY_FAULT", "false")),
     }
@@ -48,8 +49,11 @@ def run(config):
     while True:
         for bike_id in config["ids"]:
             reading = payload(bike_id, config)
+            headers = {"Content-Type": "application/json"}
+            if config.get("api_key"):
+                headers["X-Telemetry-Key"] = config["api_key"]
             request = Request(config["url"], data=json.dumps(reading).encode("utf-8"),
-                              headers={"Content-Type": "application/json"}, method="POST")
+                              headers=headers, method="POST")
             try:
                 with urlopen(request, timeout=10) as response:
                     logging.info("Sent bike %s telemetry: HTTP %s", bike_id, response.status)

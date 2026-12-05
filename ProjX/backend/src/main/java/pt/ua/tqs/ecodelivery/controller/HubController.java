@@ -1,5 +1,8 @@
 package pt.ua.tqs.ecodelivery.controller;
 
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
+import pt.ua.tqs.ecodelivery.policy.CompanyPolicyService;
+import org.springframework.beans.factory.annotation.Autowired;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -30,6 +33,10 @@ import pt.ua.tqs.ecodelivery.service.NearbyHub;
 public class HubController {
 
     private final HubService hubService;
+
+    /** US08: company eligibility rules; absent in web-slice tests. */
+    @Autowired(required = false)
+    private CompanyPolicyService companyPolicies;
 
     public HubController(HubService hubService) {
         this.hubService = hubService;
@@ -69,8 +76,14 @@ public class HubController {
 
     /** GET /api/hubs/{id}/bikes - Bikes that can be booked now at the hub, highest battery first (US08) */
     @GetMapping("/{id}/bikes")
-    public List<BikeResponse> getAvailableBikes(@PathVariable Long id) {
-        return hubService.getAvailableBikes(id).stream().map(this::toBikeResponse).toList();
+    public List<BikeResponse> getAvailableBikes(@PathVariable Long id,
+                                                @RequestParam(required = false) Long courierId) {
+        Long courier = AuthenticatedUser.courierIdOrRequested(courierId);
+        List<Bike> bikes = hubService.getAvailableBikes(id);
+        if (courier != null && companyPolicies != null) {
+            bikes = companyPolicies.eligibleBikes(courier, bikes);
+        }
+        return bikes.stream().map(this::toBikeResponse).toList();
     }
 
     /** GET /api/hubs/nearby?address=&radiusKm= - Hub Finder: hubs within a radius, nearest first (US08) */

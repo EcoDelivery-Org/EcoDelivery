@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.service;
 
+import pt.ua.tqs.ecodelivery.model.BikeStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
@@ -37,7 +38,10 @@ public class TelemetryProcessingService implements TelemetryIngestionPort {
             return;
         }
         bike.setBatteryLevel(reading.batteryLevel());
-        bike.setCurrentHub(hub);
+        // a reading without a hub says nothing about the position; a bike in use is at no hub
+        if (hub != null && bike.getStatus() != BikeStatus.IN_USE) {
+            bike.setCurrentHub(hub);
+        }
         bike.setLocked(reading.locked());
         bike.setFault(reading.fault());
         bike.setLastTelemetryTimestamp(reading.timestamp());

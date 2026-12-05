@@ -63,6 +63,23 @@ public class InventoryLogService {
         return inventoryLogRepository.save(entry);
     }
 
+    /** US01: a later change to a registered bike. */
+    public InventoryLog logBikeChange(Bike bike, InventoryAction action, String details) {
+        return append(InventoryAssetType.E_BIKE, bike.getId(), bike.getSerialNumber(), action, details);
+    }
+
+    /** US01: a later change to a provisioned hub. */
+    public InventoryLog logHubChange(Hub hub, InventoryAction action, String details) {
+        return append(InventoryAssetType.HUB, hub.getId(), hub.getName(), action, details);
+    }
+
+    private InventoryLog append(InventoryAssetType type, Long assetId, String identifier, InventoryAction action,
+                                String details) {
+        log.info("[INVENTORY] {} {}: {}", action, identifier, details);
+        return inventoryLogRepository.save(
+                new InventoryLog(LocalDateTime.now(clock), type, assetId, identifier, action, details));
+    }
+
     public List<InventoryLog> getAllLogs() {
         return inventoryLogRepository.findAllByOrderByTimestampDesc();
     }

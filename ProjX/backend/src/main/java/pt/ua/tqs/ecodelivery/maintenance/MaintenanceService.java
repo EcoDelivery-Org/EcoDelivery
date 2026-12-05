@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
+import org.springframework.beans.factory.annotation.Value;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -29,6 +30,15 @@ public class MaintenanceService {
     private final BikeService bikeService;
     private final PolicyService policyService;
     private final Clock clock;
+
+    @Value("${ecodelivery.maintenance.sla-hours.high:4}")
+    private int highSlaHours = 4;
+
+    @Value("${ecodelivery.maintenance.sla-hours.medium:24}")
+    private int mediumSlaHours = 24;
+
+    @Value("${ecodelivery.maintenance.sla-hours.low:72}")
+    private int lowSlaHours = 72;
 
     public MaintenanceService(MaintenanceTicketRepository ticketRepository, BikeService bikeService,
                               PolicyService policyService, Clock clock) {
@@ -191,6 +201,9 @@ public class MaintenanceService {
         if (ticketRepository.existsByBikeIdAndStatusNot(bike.getId(), TicketStatus.CLOSED)) {
             blockers.add("Bike has other unresolved maintenance tickets");
         }
+        if (bikeService.hasSessionInUse(bike.getId())) {
+            blockers.add("Bike is still in an active session");
+        }
         if (bike.isFault()) {
             blockers.add("Bike still reports an unresolved fault");
         }
@@ -246,12 +259,12 @@ public class MaintenanceService {
                 .toList();
     }
 
-    /** Default SLA window per priority: HIGH 4h, MEDIUM 24h, LOW 72h. */
+    /** Default SLA window per priority (ecodelivery.maintenance.sla-hours.*): 4h, 24h and 72h. */
     LocalDateTime calculateSlaDeadline(TicketPriority priority, LocalDateTime openedAt) {
         return switch (priority) {
-            case HIGH -> openedAt.plusHours(4);
-            case MEDIUM -> openedAt.plusHours(24);
-            case LOW -> openedAt.plusHours(72);
+            case HIGH -> openedAt.plusHours(highSlaHours);
+            case MEDIUM -> openedAt.plusHours(mediumSlaHours);
+            case LOW -> openedAt.plusHours(lowSlaHours);
         };
     }
 }

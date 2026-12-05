@@ -48,6 +48,29 @@ public final class AuthenticatedUser {
         }
     }
 
+    public static Long companyIdOrRequested(Long requestedId) {
+        if (!hasRole(UserRole.COMPANY_MANAGER)) {
+            return requestedId;
+        }
+        if (requestedId != null) {
+            requireCompanyId(requestedId);
+        }
+        return claimId("companyId");
+    }
+
+    /** A technician acts only under their own name, which is the email of their account. */
+    public static String technicianOrRequested(String requested) {
+        if (!hasRole(UserRole.TECHNICIAN)) {
+            return requested;
+        }
+        Jwt jwt = jwt();
+        String own = jwt == null ? null : jwt.getSubject();
+        if (requested != null && !requested.isBlank() && !requested.trim().equalsIgnoreCase(own)) {
+            throw new AccessDeniedException("A technician can only act on their own work orders");
+        }
+        return own;
+    }
+
     public static void requireCourier(Courier courier) {
         if (hasRole(UserRole.COURIER)) {
             requireCourierId(courier.getId());

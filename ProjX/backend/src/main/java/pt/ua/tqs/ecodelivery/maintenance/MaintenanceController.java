@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.maintenance;
 
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
@@ -47,7 +48,7 @@ public class MaintenanceController {
     @GetMapping
     public List<TicketResponse> getTickets(@RequestParam(required = false) TicketStatus status,
                                            @RequestParam(required = false) String technician) {
-        return maintenanceService.findTickets(status, technician).stream()
+        return maintenanceService.findTickets(status, AuthenticatedUser.technicianOrRequested(technician)).stream()
                 .map(MaintenanceController::toResponse).toList();
     }
 
@@ -66,13 +67,14 @@ public class MaintenanceController {
     /** PATCH /api/maintenance/tickets/{id}/start?technician= - technician starts the intervention (US04) */
     @PatchMapping("/{id}/start")
     public TicketResponse startWork(@PathVariable Long id, @RequestParam String technician) {
-        return toResponse(maintenanceService.startWork(id, technician));
+        return toResponse(maintenanceService.startWork(id, AuthenticatedUser.technicianOrRequested(technician)));
     }
 
     /** POST /api/maintenance/tickets/{id}/complete - technician records the work and completes the ticket (US04) */
     @PostMapping("/{id}/complete")
     public TicketCompletionResponse completeTicket(@PathVariable Long id,
                                                    @Valid @RequestBody TicketCompletionRequest request) {
+        AuthenticatedUser.technicianOrRequested(request.technician());
         TicketCompletion result = maintenanceService.completeTicket(id, request);
         return new TicketCompletionResponse(toResponse(result.ticket()), result.bike().getStatus(),
                 result.returnedToService(), result.blockers());

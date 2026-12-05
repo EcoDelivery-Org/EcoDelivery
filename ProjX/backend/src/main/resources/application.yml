@@ -28,9 +28,19 @@ ecodelivery:
     bootstrap-admin:
       email: ${ECODELIVERY_ADMIN_EMAIL:}
       password: ${ECODELIVERY_ADMIN_PASSWORD:}
+  telemetry:
+    # key the telemetry producer sends in X-Telemetry-Key; required when security is enabled
+    api-key: ${ECODELIVERY_TELEMETRY_API_KEY:}
   # Loads demo companies, couriers, hubs and bikes when the database is empty
   seed:
-    enabled: true
+    enabled: ${ECODELIVERY_SEED_ENABLED:true}
+  billing:
+    usage-rate-per-hour: 1.00
+  maintenance:
+    sla-hours:
+      high: 4
+      medium: 24
+      low: 72
   geocoding:
     base-url: https://nominatim.openstreetmap.org
   # US15: payment sandbox behind PaymentGatewayPort; set approve to false to decline every charge
