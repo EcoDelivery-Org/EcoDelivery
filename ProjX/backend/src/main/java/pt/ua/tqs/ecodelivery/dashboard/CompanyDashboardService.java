@@ -97,17 +97,17 @@ public class CompanyDashboardService {
     }
 
     /** Sessions are clipped to the period; one still in use counts up to its end. */
-    private static Utilization utilization(List<Reservation> sessions, int fleetSize,
+    private Utilization utilization(List<Reservation> sessions, int fleetSize,
                                            LocalDateTime start, LocalDateTime end) {
         Duration used = Duration.ZERO;
         for (Reservation session : sessions) {
             LocalDateTime begin = session.getActualStart().isBefore(start) ? start : session.getActualStart();
             LocalDateTime finish = session.getActualEnd() == null || session.getActualEnd().isAfter(end)
                     ? end : session.getActualEnd();
-            used = used.plus(Duration.between(begin, finish));
+            used = used.plus(between(begin, finish));
         }
         double usedHours = hours(used);
-        double fleetHours = hours(Duration.between(start, end)) * fleetSize;
+        double fleetHours = hours(between(start, end)) * fleetSize;
         return new Utilization(ratio(usedHours, fleetHours), usedHours, fleetHours);
     }
 
@@ -136,13 +136,13 @@ public class CompanyDashboardService {
      * in the period and passed without it being closed in time. Tickets still within their deadline
      * are not counted.
      */
-    private static Maintenance maintenance(List<MaintenanceTicket> found, LocalDateTime start,
+    private Maintenance maintenance(List<MaintenanceTicket> found, LocalDateTime start,
                                            LocalDateTime end, LocalDateTime now) {
         List<MaintenanceTicket> repaired = found.stream()
                 .filter(t -> within(t.getClosedAt(), start, end))
                 .toList();
         Double averageRepairHours = repaired.isEmpty() ? null : repaired.stream()
-                .mapToDouble(t -> hours(Duration.between(t.getOpenedAt(), t.getClosedAt())))
+                .mapToDouble(t -> hours(between(t.getOpenedAt(), t.getClosedAt())))
                 .average()
                 .orElseThrow();
         long met = repaired.stream().filter(t -> !t.getClosedAt().isAfter(t.getSlaDeadline())).count();
@@ -156,6 +156,11 @@ public class CompanyDashboardService {
     /** Whether {@code time} falls in the period; the end counts, as it may be this very instant. */
     private static boolean within(LocalDateTime time, LocalDateTime start, LocalDateTime end) {
         return time != null && !time.isBefore(start) && !time.isAfter(end);
+    }
+
+    /** Time elapsed between two local times of the platform's zone, which also counts a change of clock. */
+    private Duration between(LocalDateTime from, LocalDateTime to) {
+        return Duration.between(from.atZone(clock.getZone()), to.atZone(clock.getZone()));
     }
 
     private static double hours(Duration duration) {
