@@ -37,7 +37,7 @@ public class CourierController {
     /** GET /api/couriers?companyId= */
     @GetMapping
     public List<CourierResponse> list(@RequestParam(required = false) Long companyId) {
-        return courierService.findAll(companyId).stream().map(this::toResponse).toList();
+        return courierService.findAll(AuthenticatedUser.companyIdOrRequested(companyId)).stream().map(this::toResponse).toList();
     }
 
     @GetMapping("/{id}")

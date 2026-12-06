@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.service;
 
+import pt.ua.tqs.ecodelivery.model.InventoryAction;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -114,7 +115,10 @@ public class HubService {
         if (request.boundaryRadiusMeters() != null && request.boundaryRadiusMeters() > 0) {
             hub.setBoundaryRadiusMeters(request.boundaryRadiusMeters());
         }
-        return hubRepository.save(hub);
+        Hub saved = hubRepository.save(hub);
+        inventoryLogService.logHubChange(saved, InventoryAction.UPDATED,
+                "Capacity " + saved.getCapacity() + ", boundary radius " + saved.getBoundaryRadiusMeters() + " m");
+        return saved;
     }
 
     /** Deletes a hub; refused while bikes are parked there. */
@@ -125,6 +129,7 @@ public class HubService {
             throw new BusinessRuleException("Hub '" + hub.getName() + "' still has bikes parked and cannot be deleted");
         }
         hubRepository.delete(hub);
+        inventoryLogService.logHubChange(hub, InventoryAction.DEACTIVATED, "Hub removed");
     }
 
     public List<Hub> findAll() {

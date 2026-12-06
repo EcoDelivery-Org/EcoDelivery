@@ -26,10 +26,12 @@ The `COURIER` role requires `courierId`; `COMPANY_MANAGER` requires `companyId`.
 | Role | Access |
 |---|---|
 | `ADMIN` | All classified API functions and account administration |
-| `OPERATOR` | Hub/bike inventory, fleet operations, and inventory logs |
-| `TECHNICIAN` | Maintenance tickets |
-| `COMPANY_MANAGER` | Usage policy for the linked company only |
-| `COURIER` | Hub/bike discovery, own reservations/sessions, own profile, and own payments |
+| `OPERATOR` | Hub/bike inventory, fleet operations, inventory logs, and creating, assigning and closing maintenance tickets |
+| `TECHNICIAN` | Reading, starting and completing their own tickets (the technician name is the account email); hub/bike discovery |
+| `COMPANY_MANAGER` | Usage policy of the linked company and its couriers |
+| `COURIER` | Hub/bike discovery, own reservations/sessions and returns, own profile, history and payments |
+
+`POST /api/telemetry` does not use accounts: the producer sends `ECODELIVERY_TELEMETRY_API_KEY` in the `X-Telemetry-Key` header.
 
 Disabled accounts are rejected during token validation, so existing tokens stop working immediately after deactivation. Unclassified `/api/**` routes are denied when security is enabled.
 

@@ -135,6 +135,51 @@ class SecurityFeatureIT {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void operatorTechnicianCourierAndProducerScopes() throws Exception {
+        String adminToken = login("admin@example.test", "bootstrap-password");
+        Company company = new Company();
+        company.setName("Scopes Company");
+        company = companyRepository.save(company);
+        Courier courier = createCourier("scoped@example.test", company);
+        Courier stranger = createCourier("stranger@example.test", company);
+        createAccount(adminToken, "scoped-courier@example.test", "COURIER", courier.getId(), null);
+        createAccount(adminToken, "scoped-op@example.test", "OPERATOR", null, null);
+        createAccount(adminToken, "scoped-tech@example.test", "TECHNICIAN", null, null);
+        createAccount(adminToken, "scoped-manager@example.test", "COMPANY_MANAGER", null, company.getId());
+        String courierToken = login("scoped-courier@example.test", "account-password");
+        String operatorToken = login("scoped-op@example.test", "account-password");
+        String technicianToken = login("scoped-tech@example.test", "account-password");
+        String managerToken = login("scoped-manager@example.test", "account-password");
+
+        mockMvc.perform(get("/api/couriers/" + courier.getId() + "/history")
+                        .header("Authorization", "Bearer " + courierToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/couriers/" + stranger.getId() + "/history")
+                        .header("Authorization", "Bearer " + courierToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/couriers").header("Authorization", "Bearer " + managerToken))
+                .andExpect(status().isOk());
+
+        // US03: the operator opens work orders, the technician does not
+        String ticket = "{\"bikeId\":999999,\"description\":\"x\",\"priority\":\"LOW\"}";
+        mockMvc.perform(post("/api/maintenance/tickets").header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(ticket))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/maintenance/tickets").header("Authorization", "Bearer " + technicianToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(ticket))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/maintenance/tickets?technician=someone-else@example.test")
+                        .header("Authorization", "Bearer " + technicianToken))
+                .andExpect(status().isForbidden());
+
+        // the producer needs its key; none is configured here, so nothing is accepted
+        mockMvc.perform(post("/api/telemetry").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bikeId\":1,\"batteryLevel\":50,\"locked\":true,\"fault\":false,"
+                                + "\"timestamp\":\"2026-01-01T00:00:00Z\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
     private Courier createCourier(String email, Company company) {
         Courier courier = new Courier();
         courier.setName("Security Courier");

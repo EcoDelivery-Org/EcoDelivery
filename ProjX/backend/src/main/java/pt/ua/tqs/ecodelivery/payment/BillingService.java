@@ -1,5 +1,9 @@
 package pt.ua.tqs.ecodelivery.payment;
 
+import pt.ua.tqs.ecodelivery.model.Courier;
+import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
+import org.springframework.beans.factory.annotation.Value;
+import pt.ua.tqs.ecodelivery.policy.CompanyPolicyService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -27,12 +31,21 @@ import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 public class BillingService {
 
     /** DEC-19: price of each started hour of use, after the free first hour. */
-    private static final BigDecimal USAGE_RATE_PER_HOUR = new BigDecimal("1.00");
+    @Value("${ecodelivery.billing.usage-rate-per-hour:1.00}")
+    private BigDecimal usageRatePerHour = new BigDecimal("1.00");
 
     private final PaymentRepository paymentRepository;
     private final PolicyService policyService;
     private final PaymentGatewayPort paymentGateway;
     private final Clock clock;
+
+    /** US13: the company's deposit amount; {@code null} means platform defaults only. */
+    private CompanyPolicyService companyPolicies;
+
+    @Autowired
+    void setCompanyPolicies(CompanyPolicyService companyPolicies) {
+        this.companyPolicies = companyPolicies;
+    }
 
     /** Kept for backwards compatibility: uses an approving payment sandbox as the gateway. */
     public BillingService(PaymentRepository paymentRepository, PolicyService policyService, Clock clock) {
@@ -55,9 +68,9 @@ public class BillingService {
      */
     @Transactional
     public Payment chargeDeposit(Reservation reservation) {
-        BigDecimal amount = policyService.getDepositAmount();
-        String payer = "courier-" + (reservation.getCourier() != null ? reservation.getCourier().getId() : null);
-        PaymentResult result = callGateway(() -> paymentGateway.charge(payer, amount,
+        BigDecimal amount = companyPolicies == null ? policyService.getDepositAmount()
+                : companyPolicies.forCourier(reservation.getCourier()).depositAmount();
+        PaymentResult result = callGateway(() -> paymentGateway.charge(payer(reservation.getCourier()), amount,
                 "Security deposit for reservation " + reservation.getId()));
         return record(reservation, PaymentType.DEPOSIT, amount, result);
     }
@@ -74,6 +87,11 @@ public class BillingService {
                 .map(deposit -> record(reservation, PaymentType.REFUND, deposit.getAmount(),
                         callGateway(() -> paymentGateway.refund(deposit.getGatewayReference(), deposit.getAmount()))))
                 .orElse(null);
+    }
+
+    /** Gives back a deposit whose session could not be saved, so no money is kept without a record. */
+    public void releaseDeposit(Payment deposit) {
+        callGateway(() -> paymentGateway.refund(deposit.getGatewayReference(), deposit.getAmount()));
     }
 
     /** Charges the time used beyond the reservation's planned end, if any. */
@@ -102,8 +120,8 @@ public class BillingService {
     }
 
     /**
-     * DEC-19/DEC-20: charges the usage fee of a completed session. The gateway is simulated and
-     * always accepts; a 0 € fee is not recorded (DEC-26), so {@code null} is returned.
+     * DEC-19/DEC-20: charges the usage fee of a completed session through the payment gateway; a
+     * 0 € fee is not recorded (DEC-26), so {@code null} is returned.
      */
     @Transactional
     public Payment chargeUsage(Reservation session) {
@@ -111,7 +129,9 @@ public class BillingService {
         if (fee.signum() <= 0) {
             return null;
         }
-        return record(session, PaymentType.USAGE, fee);
+        PaymentResult result = callGateway(() -> paymentGateway.charge(payer(session.getCourier()), fee,
+                "Usage fee for reservation " + session.getId()));
+        return record(session, PaymentType.USAGE, fee, result);
     }
 
     /** DEC-19: usage fee = max(0, ceil(D in hours) − 1) × 1 €, i.e. each started hour after the first. */
@@ -120,16 +140,39 @@ public class BillingService {
             return BigDecimal.ZERO.setScale(2);
         }
         long startedHours = used.minusNanos(1).toHours() + 1;
-        return USAGE_RATE_PER_HOUR.multiply(BigDecimal.valueOf(Math.max(0, startedHours - 1)))
+        return usageRatePerHour.multiply(BigDecimal.valueOf(Math.max(0, startedHours - 1)))
                 .setScale(2, RoundingMode.HALF_UP);
     }
 
-    /** DEC-33: what the courier owes, i.e. the sum of his charges whose payment failed (refunds excluded). */
+    /**
+     * DEC-33: what the courier owes, i.e. the charges for use whose payment failed. A refused deposit
+     * is not a debt (its session never started), and a failed refund is not owed by the courier.
+     */
     public BigDecimal getOwedAmount(Long courierId) {
         return paymentRepository.findByCourierIdAndStatus(courierId, PaymentStatus.FAILED).stream()
-                .filter(p -> p.getType() != PaymentType.REFUND)
+                .filter(p -> p.getType() != PaymentType.REFUND && p.getType() != PaymentType.DEPOSIT)
                 .map(Payment::getAmount)
                 .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
+    }
+
+    /** Pays a usage fee or penalty that had failed, which clears that debt (DEC-33). */
+    @Transactional
+    public Payment retry(Long paymentId) {
+        Payment payment = getPayment(paymentId);
+        if (payment.getStatus() != PaymentStatus.FAILED
+                || (payment.getType() != PaymentType.USAGE && payment.getType() != PaymentType.OVERTIME)) {
+            throw new BusinessRuleException("Only a failed usage fee or penalty can be paid again");
+        }
+        PaymentResult result = callGateway(() -> paymentGateway.charge(payer(payment.getCourier()),
+                payment.getAmount(), "Retry of payment " + payment.getId()));
+        if (result.approved()) {
+            payment.setStatus(PaymentStatus.SUCCEEDED);
+            payment.setGatewayReference(result.reference());
+            payment.setFailureReason(null);
+        } else {
+            payment.setFailureReason(result.failureReason());
+        }
+        return paymentRepository.save(payment);
     }
 
     public Payment getPayment(Long paymentId) {
@@ -149,6 +192,10 @@ public class BillingService {
         } catch (RuntimeException e) {
             return PaymentResult.declined("Payment gateway error: " + e.getMessage());
         }
+    }
+
+    private static String payer(Courier courier) {
+        return "courier-" + (courier != null ? courier.getId() : null);
     }
 
     private Payment record(Reservation reservation, PaymentType type, BigDecimal amount, PaymentResult result) {

@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.history;
 
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
@@ -33,6 +34,7 @@ public class HistoryController {
     public HistoryResponse getHistory(@PathVariable Long courierId,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                       @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        AuthenticatedUser.requireCourierId(courierId);
         return historyService.getHistory(courierId, from, to);
     }
 
@@ -46,6 +48,7 @@ public class HistoryController {
         if (!csv && !"pdf".equalsIgnoreCase(format)) {
             throw new IllegalArgumentException("Export format must be csv or pdf, was " + format);
         }
+        AuthenticatedUser.requireCourierId(courierId);
         HistoryResponse history = historyService.getHistory(courierId, from, to);
         byte[] file = csv ? historyExporter.toCsv(history.trips())
                 : historyExporter.toPdf(courierId, history.from(), history.to(), history.trips());

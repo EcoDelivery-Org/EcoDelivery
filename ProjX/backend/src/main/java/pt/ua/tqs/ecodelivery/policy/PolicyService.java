@@ -86,6 +86,11 @@ public class PolicyService {
 
     /** Validates the start/end of a reservation (order, maximum duration). */
     public void validateReservationWindow(LocalDateTime start, LocalDateTime end) {
+        validateReservationWindow(start, end, maxReservationDuration);
+    }
+
+    /** Same, with the maximum duration of the courier's company (US13). */
+    public void validateReservationWindow(LocalDateTime start, LocalDateTime end, Duration maxDuration) {
         if (start == null || end == null) {
             throw new BusinessRuleException("Reservation start and end times must not be null");
         }
@@ -93,8 +98,8 @@ public class PolicyService {
             throw new BusinessRuleException("Reservation end time must be after start time");
         }
         Duration duration = Duration.between(start, end);
-        if (duration.compareTo(maxReservationDuration) > 0) {
-            throw new BusinessRuleException("Reservation duration exceeds maximum allowed of " + maxReservationDuration);
+        if (duration.compareTo(maxDuration) > 0) {
+            throw new BusinessRuleException("Reservation duration exceeds maximum allowed of " + maxDuration);
         }
     }
 

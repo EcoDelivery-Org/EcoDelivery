@@ -1,5 +1,8 @@
 package pt.ua.tqs.ecodelivery.reservation;
 
+import java.time.Duration;
+import pt.ua.tqs.ecodelivery.policy.EffectivePolicy;
+import pt.ua.tqs.ecodelivery.policy.CompanyPolicyService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -46,6 +49,14 @@ public class SessionService {
     private final HubPort hubPort;
     private final Clock clock;
 
+    /** US13: per-company rules; {@code null} means platform defaults only. */
+    private CompanyPolicyService companyPolicies;
+
+    @Autowired
+    void setCompanyPolicies(CompanyPolicyService companyPolicies) {
+        this.companyPolicies = companyPolicies;
+    }
+
     /** Kept for backwards compatibility; {@link #returnBike} needs the hub repository of the other constructor. */
     public SessionService(ReservationRepository reservationRepository, CourierRepository courierRepository,
                           BikeRepository bikeRepository, PolicyService policyService,
@@ -91,10 +102,8 @@ public class SessionService {
 
         checkCourierIsEligible(courier);
         checkCourierOwesLessThanTheLimit(courierId);
-        long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
-        if (!policyService.canCourierReserve(courierId, active)) {
-            throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
-        }
+        EffectivePolicy policy = policyFor(courier);
+        checkCourierHasNoOtherActiveUse(courierId, policy);
 
         checkBikeCanBeUsed(bike);
         if (bike.getStatus() != BikeStatus.AVAILABLE) {
@@ -106,14 +115,16 @@ public class SessionService {
             start = now;
         }
         if (end == null) {
-            end = start.plus(policyService.getHoldDuration());
+            Duration hold = policyService.getHoldDuration();
+            end = start.plus(hold.compareTo(policy.maxUsageDuration()) < 0 ? hold : policy.maxUsageDuration());
         }
 
         if (start.isBefore(now.minusSeconds(60))) {
             throw new BusinessRuleException("Reservation start time cannot be in the past");
         }
 
-        policyService.validateReservationWindow(start, end);
+        policyService.validateReservationWindow(start, end, policy.maxUsageDuration());
+        checkCompanyAllows(courier, bike, start);
 
         if (reservationRepository.existsConflictingReservation(bikeId, start, end)) {
             throw new BusinessRuleException("Bike " + bikeId + " has a conflicting reservation");
@@ -143,6 +154,10 @@ public class SessionService {
      */
     @Transactional(noRollbackFor = DepositFailedException.class)
     public Reservation startImmediateUse(Long courierId, Long bikeId) {
+        if (courierId == null || bikeId == null) {
+            throw new IllegalArgumentException("Courier id and bike id must not be null");
+        }
+        expireHolds();
         Courier courier = courierRepository.findById(courierId)
                 .orElseThrow(() -> new ResourceNotFoundException("Courier " + courierId + " not found"));
         Bike bike = bikeRepository.findById(bikeId)
@@ -150,17 +165,16 @@ public class SessionService {
 
         checkCourierIsEligible(courier);
         checkCourierOwesLessThanTheLimit(courierId);
-        long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
-        if (!policyService.canCourierReserve(courierId, active)) {
-            throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
-        }
+        EffectivePolicy policy = policyFor(courier);
+        checkCourierHasNoOtherActiveUse(courierId, policy);
         checkBikeCanBeUsed(bike);
         if (bike.getStatus() != BikeStatus.AVAILABLE) {
             throw new BusinessRuleException("Bike " + bikeId + " is not available (" + bike.getStatus() + ")");
         }
 
         LocalDateTime now = LocalDateTime.now(clock);
-        LocalDateTime plannedEnd = now.plus(policyService.getMaxReservationDuration());
+        checkCompanyAllows(courier, bike, now);
+        LocalDateTime plannedEnd = now.plus(policy.maxUsageDuration());
         if (reservationRepository.existsConflictingReservation(bikeId, now, plannedEnd)) {
             throw new BusinessRuleException("Bike " + bikeId + " is reserved before " + plannedEnd);
         }
@@ -209,6 +223,8 @@ public class SessionService {
             throw new BusinessRuleException("Bike " + bike.getId() + " is not available (" + bike.getStatus() + ")");
         }
 
+        checkCompanyAllows(courier, bike, now);
+
         return start(reservation, bike, now, false);
     }
 
@@ -231,9 +247,8 @@ public class SessionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Hub " + hubId + " not found"));
         Bike bike = bikeRepository.findById(bikeId)
                 .orElseThrow(() -> new ResourceNotFoundException("Bike " + bikeId + " not found"));
-        Reservation session = reservationRepository.findByBikeIdAndStatus(bikeId, ReservationStatus.IN_USE)
-                .stream().findFirst()
-                .orElseThrow(() -> new BusinessRuleException("Bike " + bikeId + " has no session in use"));
+        Reservation session = findSessionInUse(bikeId);
+        hubRepository.lockById(hubId);
         checkHubHasRoom(hub);
 
         session.setEndHub(hub);
@@ -245,16 +260,41 @@ public class SessionService {
             bike.setStatus(BikeStatus.AVAILABLE);
         }
         bike.setBatteryLevel(batteryLevel);
+        bike.setLocked(true);
         Reservation completed = reservationRepository.save(session);
         bikeRepository.save(bike);
 
         billingService.chargeUsage(completed);
-        if (policyService.isDepositRequired()) {
+        // with company policies the deposit charged may differ from today's rule, so always look for it
+        if (companyPolicies != null || policyService.isDepositRequired()) {
             billingService.refundDeposit(completed);
         }
 
         afterCommit(() -> hubPort.lockBike(hub.getId(), bike.getId()));
         return completed;
+    }
+
+    /**
+     * US 11: as {@link #returnBike(Long, Long, int)}, also checking that the position reported for
+     * the bike is inside the hub's geofence.
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Reservation returnBike(Long hubId, Long bikeId, int batteryLevel, double latitude, double longitude) {
+        Hub hub = hubRepository.findById(hubId)
+                .orElseThrow(() -> new ResourceNotFoundException("Hub " + hubId + " not found"));
+        double distance = hub.distanceMetersTo(latitude, longitude);
+        if (distance > hub.getBoundaryRadiusMeters()) {
+            throw new BusinessRuleException("The bike is " + Math.round(distance) + " m from hub '" + hub.getName()
+                    + "', outside its " + Math.round(hub.getBoundaryRadiusMeters()) + " m boundary");
+        }
+        return returnBike(hubId, bikeId, batteryLevel);
+    }
+
+    /** The session in use of a bike. */
+    public Reservation findSessionInUse(Long bikeId) {
+        return reservationRepository.findByBikeIdAndStatus(bikeId, ReservationStatus.IN_USE)
+                .stream().findFirst()
+                .orElseThrow(() -> new BusinessRuleException("Bike " + bikeId + " has no session in use"));
     }
 
     /**
@@ -286,7 +326,7 @@ public class SessionService {
         expireHolds();
     }
 
-    /** Cancels a reservation: bike becomes AVAILABLE, deposit is refunded. */
+    /** Cancels a reservation not yet started: the bike becomes AVAILABLE (no deposit was charged yet). */
     @Transactional
     public Reservation cancel(Long reservationId) {
         Reservation reservation = reservationRepository.findById(reservationId)
@@ -325,6 +365,31 @@ public class SessionService {
         return reservationRepository.findByCourierIdOrderByPlannedStartDesc(courierId);
     }
 
+    /** The rules in force for the courier: their company's (US13), or the platform defaults. */
+    private EffectivePolicy policyFor(Courier courier) {
+        if (companyPolicies != null) {
+            return companyPolicies.forCourier(courier);
+        }
+        return new EffectivePolicy(null, policyService.getMaxReservationDuration(), policyService.getDepositAmount(),
+                policyService.getOvertimeRatePerMinute(), policyService.getMaxActiveReservationsPerCourier(),
+                policyService.getMinBatteryLevel(), false, null, null, null, null, null);
+    }
+
+    private void checkCompanyAllows(Courier courier, Bike bike, LocalDateTime when) {
+        if (companyPolicies != null) {
+            companyPolicies.checkUsageAllowed(courier, bike, when);
+        }
+    }
+
+    /** DEC-4. The courier row is locked so two simultaneous requests cannot both pass. */
+    private void checkCourierHasNoOtherActiveUse(Long courierId, EffectivePolicy policy) {
+        courierRepository.lockById(courierId);
+        long active = reservationRepository.countByCourierIdAndStatusIn(courierId, ACTIVE_STATUSES);
+        if (active >= policy.maxActiveReservationsPerCourier()) {
+            throw new BusinessRuleException("Courier " + courierId + " already has an active reservation or session");
+        }
+    }
+
     /** BR7/DEC-8: the courier must belong to a registered company. */
     private void checkCourierIsEligible(Courier courier) {
         if (!policyService.isCourierEligible(courier)) {
@@ -345,6 +410,21 @@ public class SessionService {
             @Override
             public void afterCommit() {
                 action.run();
+            }
+        });
+    }
+
+    /** Runs {@code action} only if the current transaction is rolled back. */
+    private static void afterRollback(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    action.run();
+                }
             }
         });
     }
@@ -389,7 +469,8 @@ public class SessionService {
      *                     deposit fails, that attempt is kept as CANCELLED so it blocks nothing
      */
     private Reservation start(Reservation reservation, Bike bike, LocalDateTime now, boolean immediateUse) {
-        if (policyService.isDepositRequired()) {
+        EffectivePolicy policy = policyFor(reservation.getCourier());
+        if (policy.isDepositRequired()) {
             Payment deposit = billingService.chargeDeposit(reservation);
             if (deposit == null || deposit.getStatus() != PaymentStatus.SUCCEEDED) {
                 if (immediateUse) {
@@ -398,17 +479,21 @@ public class SessionService {
                 }
                 throw new DepositFailedException("The deposit for reservation " + reservation.getId() + " was refused");
             }
+            afterRollback(() -> billingService.releaseDeposit(deposit));
         }
 
         Hub hub = bike.getCurrentHub();
         reservation.setStatus(ReservationStatus.IN_USE);
         reservation.setActualStart(now);
+        // US13: the usage limit runs from the actual start (the end of a hold is not a usage limit)
+        reservation.setPlannedEnd(now.plus(policy.maxUsageDuration()));
+        bike.setLocked(false);
         bike.setStatus(BikeStatus.IN_USE);
         bike.setCurrentHub(null);
         Reservation started = reservationRepository.save(reservation);
         bikeRepository.save(bike);
 
-        hubPort.releaseBike(hub.getId(), bike.getId());
+        afterCommit(() -> hubPort.releaseBike(hub.getId(), bike.getId()));
         return started;
     }
 }

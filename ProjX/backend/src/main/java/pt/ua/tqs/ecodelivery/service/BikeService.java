@@ -1,5 +1,8 @@
 package pt.ua.tqs.ecodelivery.service;
 
+import pt.ua.tqs.ecodelivery.model.TicketStatus;
+import pt.ua.tqs.ecodelivery.model.InventoryAction;
+import pt.ua.tqs.ecodelivery.repository.MaintenanceTicketRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -35,6 +38,13 @@ public class BikeService {
     private final InventoryLogService inventoryLogService;
     private final ReservationRepository reservationRepository;
     private final Clock clock;
+
+    private MaintenanceTicketRepository ticketRepository;
+
+    @Autowired
+    void setTicketRepository(MaintenanceTicketRepository ticketRepository) {
+        this.ticketRepository = ticketRepository;
+    }
 
     public BikeService(BikeRepository bikeRepository, HubRepository hubRepository,
                        BikeEventRepository bikeEventRepository, PolicyService policyService,
@@ -77,6 +87,9 @@ public class BikeService {
         }
 
         BikeStatus status = request.status() != null ? request.status() : BikeStatus.AVAILABLE;
+        if (status == BikeStatus.RESERVED || status == BikeStatus.IN_USE) {
+            throw new BusinessRuleException("A new bike cannot be registered as " + status);
+        }
 
         Bike bike = new Bike();
         bike.setSerialNumber(request.serialNumber().trim());
@@ -145,12 +158,16 @@ public class BikeService {
                 && !reservationRepository.findByBikeIdAndStatus(id, ReservationStatus.RESERVED).isEmpty()) {
             throw new BusinessRuleException("Bike has pending reservations");
         }
+        if (oldStatus == BikeStatus.MAINTENANCE && newStatus == BikeStatus.AVAILABLE) {
+            checkCanLeaveMaintenance(bike);
+        }
         bike.setStatus(newStatus);
         Bike saved = bikeRepository.save(bike);
         if (newStatus == BikeStatus.MAINTENANCE || newStatus == BikeStatus.RETIRED) {
             cancelPendingReservations(id);
         }
         recordEvent(saved, BikeEventType.STATUS_CHANGED, oldStatus + " -> " + newStatus);
+        inventoryLogService.logBikeChange(saved, InventoryAction.STATUS_CHANGED, oldStatus + " -> " + newStatus);
         return saved;
     }
 
@@ -173,6 +190,7 @@ public class BikeService {
         bike.setCurrentHub(hub);
         Bike saved = bikeRepository.save(bike);
         recordEvent(saved, BikeEventType.MOVED, "Moved from " + from + " to " + hub.getName());
+        inventoryLogService.logBikeChange(saved, InventoryAction.MOVED, "Moved from " + from + " to " + hub.getName());
         return saved;
     }
 
@@ -195,7 +213,9 @@ public class BikeService {
             }
             bike.setBatteryLevel(request.batteryLevel());
         }
-        return bikeRepository.save(bike);
+        Bike saved = bikeRepository.save(bike);
+        inventoryLogService.logBikeChange(saved, InventoryAction.UPDATED, "Bike attributes updated");
+        return saved;
     }
 
     /** Clears the fault flag after a technician repaired the bike (US04). */
@@ -235,10 +255,33 @@ public class BikeService {
             return bike;
         }
         bike.setActive(false);
+        // its hold is cancelled below, so the bike must not stay locked in RESERVED
+        if (bike.getStatus() == BikeStatus.RESERVED) {
+            bike.setStatus(BikeStatus.AVAILABLE);
+        }
         Bike saved = bikeRepository.save(bike);
         cancelPendingReservations(bikeId);
         recordEvent(saved, BikeEventType.DEACTIVATED, "Bike deactivated");
+        inventoryLogService.logBikeChange(saved, InventoryAction.DEACTIVATED, "Bike deactivated");
         return saved;
+    }
+
+    /** Whether the bike is being used right now. */
+    public boolean hasSessionInUse(Long bikeId) {
+        return !reservationRepository.findByBikeIdAndStatus(bikeId, ReservationStatus.IN_USE).isEmpty();
+    }
+
+    /** BR6: a manual override must not skip what completing a ticket would check. */
+    private void checkCanLeaveMaintenance(Bike bike) {
+        if (bike.isFault()) {
+            throw new BusinessRuleException("Bike still reports an unresolved fault");
+        }
+        if (ticketRepository != null && ticketRepository.existsByBikeIdAndStatusNot(bike.getId(), TicketStatus.CLOSED)) {
+            throw new BusinessRuleException("Bike has unresolved maintenance tickets");
+        }
+        if (hasSessionInUse(bike.getId())) {
+            throw new BusinessRuleException("Bike is still in an active session");
+        }
     }
 
     /** Whether a bike can be reserved now (US02). */

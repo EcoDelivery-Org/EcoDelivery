@@ -6,7 +6,7 @@
   <title>EcoDelivery</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 
@@ -44,16 +44,28 @@
       </div>
 
       <nav class="nav">
-        <button class="nav-item active" data-view="overview">Visão geral</button>
-        <button class="nav-item" data-view="hubs">Hubs</button>
-        <button class="nav-item" data-view="bikes">E-Bikes</button>
-        <button class="nav-item" data-view="reservations">Reservas</button>
-        <button class="nav-item" data-view="maintenance">Manutenção</button>
-        <button class="nav-item" data-view="payments">Histórico</button>
-        <button class="nav-item" data-view="couriers">Estafetas</button>
-        <button class="nav-item" data-view="finder">Encontrar hub</button>
-        <button class="nav-item" data-view="technician">Técnico</button>
-        <button class="nav-item" data-view="logs">Auditoria</button>
+        <div class="nav-group">
+          <span class="nav-title">Operação</span>
+          <button class="nav-item active" data-view="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Visão geral</button>
+          <button class="nav-item" data-view="reservations"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Reservas</button>
+          <button class="nav-item" data-view="finder"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Encontrar hub</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-title">Frota</span>
+          <button class="nav-item" data-view="hubs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Hubs</button>
+          <button class="nav-item" data-view="bikes"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h7l2.5 7.5M9 9l3 7.5H5.5M14 6h3"/></svg>E-Bikes</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-title">Oficina</span>
+          <button class="nav-item" data-view="maintenance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6a4 4 0 0 0 5 5L11 19.5a2.1 2.1 0 0 1-3-3L16.5 8"/><path d="M14.5 6a4 4 0 0 1 4-3l-2.5 3 2 2 3-2.5a4 4 0 0 1-2 5"/></svg>Manutenção</button>
+          <button class="nav-item" data-view="technician"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>Técnico</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-title">Gestão</span>
+          <button class="nav-item" data-view="couriers"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2.1.7 3.5 2.5 3.5 5.2"/></svg>Estafetas</button>
+          <button class="nav-item" data-view="payments"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Histórico</button>
+          <button class="nav-item" data-view="logs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Auditoria</button>
+        </div>
       </nav>
 
       <div class="sidebar-footer">
@@ -76,51 +88,75 @@
           <button class="btn" data-action="refresh">Atualizar</button>
         </header>
 
-        <h2>Frota</h2>
         <p id="dashboardFleetStatus" class="muted" role="status">A carregar indicadores da frota…</p>
-        <div class="stats" aria-label="Indicadores da frota">
-          <div class="stat"><span class="stat-label">Hubs</span><span class="stat-value" id="statHubCount">0</span></div>
-          <div class="stat"><span class="stat-label">Total de veículos</span><span class="stat-value" id="statBikeCount">—</span></div>
-          <div class="stat"><span class="stat-label">Disponíveis</span><span class="stat-value" id="statAvailableBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Em uso</span><span class="stat-value" id="statInUseBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Em manutenção</span><span class="stat-value" id="statMaintenanceBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Retiradas</span><span class="stat-value" id="statRetiredBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Inativas</span><span class="stat-value" id="statInactiveBikes">—</span></div>
-          <div class="stat"><span class="stat-label">Reserváveis agora</span><span class="stat-value" id="statBookableBikes">—</span></div>
+        <div class="kpis" aria-label="Indicadores principais">
+          <div class="stat kpi kpi-primary"><span class="stat-label">Disponíveis</span><span class="stat-value" id="statAvailableBikes">—</span></div>
+          <div class="stat kpi"><span class="stat-label">Em uso</span><span class="stat-value" id="statInUseBikes">—</span></div>
+          <div class="stat kpi"><span class="stat-label">Reservadas</span><span class="stat-value" id="statReservedBikes">—</span></div>
+          <div class="stat kpi"><span class="stat-label">Em manutenção</span><span class="stat-value" id="statMaintenanceBikes">—</span></div>
         </div>
 
-        <div class="dashboard-grid">
-          <div class="card dashboard-panel">
-            <h2>Alugueres ativos</h2>
-            <strong class="stat-value" id="statActiveRentals">—</strong>
-            <p class="muted">Sessões de utilização em curso; distinto das bicicletas no estado “Em uso”.</p>
-            <p id="dashboardRentalsEmpty" class="muted hidden">Sem alugueres ativos.</p>
+        <div class="columns">
+          <div class="card">
+            <div class="card-header"><h2>Estado da frota</h2></div>
+            <div class="panel">
+              <div id="fleetBar" class="fleet-bar" role="img" aria-label="Distribuição das e-bikes por estado">
+                <span class="seg-available"></span><span class="seg-in-use"></span><span class="seg-reserved"></span><span class="seg-maintenance"></span><span class="seg-retired"></span>
+              </div>
+              <div class="map-legend">
+                <span><i class="dot seg-available"></i>Disponíveis</span>
+                <span><i class="dot seg-in-use"></i>Em uso</span>
+                <span><i class="dot seg-reserved"></i>Reservadas</span>
+                <span><i class="dot seg-maintenance"></i>Manutenção</span>
+                <span><i class="dot seg-retired"></i>Retiradas</span>
+              </div>
+              <div class="stats" aria-label="Indicadores da frota">
+                <div class="stat"><span class="stat-label">Total de veículos</span><span class="stat-value" id="statBikeCount">—</span></div>
+                <div class="stat"><span class="stat-label">Reserváveis agora</span><span class="stat-value" id="statBookableBikes">—</span></div>
+                <div class="stat"><span class="stat-label">Hubs</span><span class="stat-value" id="statHubCount">0</span></div>
+                <div class="stat"><span class="stat-label">Inativas</span><span class="stat-value" id="statInactiveBikes">—</span></div>
+                <div class="stat"><span class="stat-label">Retiradas</span><span class="stat-value" id="statRetiredBikes">—</span></div>
+              </div>
+            </div>
           </div>
-          <div class="card dashboard-panel">
-            <h2>Fila de manutenção</h2>
-            <strong class="stat-value" id="statOpenTickets">—</strong>
-            <p class="muted" id="ticketStatusCounts">A carregar…</p>
-            <p id="dashboardTicketsStatus" class="muted" role="status">A carregar tickets…</p>
-            <ul id="dashboardTickets" class="dashboard-tickets"></ul>
-            <button type="button" class="link" data-view-link="maintenance">Ver manutenção</button>
+          <div class="card">
+            <div class="card-header"><h2>Alugueres ativos</h2></div>
+            <div class="panel">
+              <strong class="stat-value" id="statActiveRentals">—</strong>
+              <p class="muted">Sessões de utilização em curso; distinto das bicicletas no estado “Em uso”.</p>
+              <p id="dashboardRentalsEmpty" class="muted hidden">Sem alugueres ativos.</p>
+            </div>
           </div>
         </div>
 
         <div class="card telemetry-card">
-          <div class="card-header"><h2>Telemetry Alerts</h2><span class="muted">Atualização automática</span></div>
+          <div class="card-header"><h2>Alertas de telemetria</h2><span class="muted">Atualização automática</span></div>
           <table class="table">
             <thead><tr><th>E-Bike</th><th>Alerta</th><th>Descrição</th><th>Bateria</th><th>Hub</th><th>Última leitura</th><th></th></tr></thead>
             <tbody id="telemetryAlertsBody" aria-live="polite"><tr><td colspan="7" class="empty">A carregar alertas…</td></tr></tbody>
           </table>
         </div>
 
-        <div class="card">
-          <div class="card-header"><h2>Atividade recente</h2></div>
-          <table class="table">
-            <thead><tr><th>Data</th><th>Tipo</th><th>Ativo</th><th>Ação</th></tr></thead>
-            <tbody id="recentLogsBody"></tbody>
-          </table>
+        <div class="columns">
+          <div class="card">
+            <div class="card-header"><h2>Atividade recente</h2></div>
+            <table class="table">
+              <thead><tr><th>Data</th><th>Tipo</th><th>Ativo</th><th>Ação</th></tr></thead>
+              <tbody id="recentLogsBody"></tbody>
+            </table>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h2>Fila de manutenção</h2>
+              <button type="button" class="link" data-view-link="maintenance">Ver manutenção</button>
+            </div>
+            <div class="panel">
+              <strong class="stat-value" id="statOpenTickets">—</strong>
+              <p class="muted" id="ticketStatusCounts">A carregar…</p>
+              <p id="dashboardTicketsStatus" class="muted" role="status">A carregar tickets…</p>
+              <ul id="dashboardTickets" class="dashboard-tickets"></ul>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -551,6 +587,6 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

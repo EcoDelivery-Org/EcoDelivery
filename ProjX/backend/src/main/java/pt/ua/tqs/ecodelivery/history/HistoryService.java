@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.history;
 
+import pt.ua.tqs.ecodelivery.model.PaymentStatus;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -92,8 +93,11 @@ public class HistoryService {
         BigDecimal penalty = payments.stream().anyMatch(p -> p.getType() == PaymentType.OVERTIME)
                 ? sum(payments, p -> p.getType() == PaymentType.OVERTIME) : null;
         // DEC-29: charges − refunds
-        BigDecimal total = sum(payments, p -> p.getType() != PaymentType.REFUND)
-                .subtract(sum(payments, p -> p.getType() == PaymentType.REFUND));
+        // a refused deposit and a refused refund moved no money and are not owed
+        BigDecimal total = sum(payments, p -> p.getType() != PaymentType.REFUND
+                && !(p.getType() == PaymentType.DEPOSIT && p.getStatus() == PaymentStatus.FAILED))
+                .subtract(sum(payments, p -> p.getType() == PaymentType.REFUND
+                        && p.getStatus() != PaymentStatus.FAILED));
 
         return new TripResponse(
                 trip.getId(),

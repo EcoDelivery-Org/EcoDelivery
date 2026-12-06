@@ -573,6 +573,10 @@ async function refreshDashboard() {
       statOpenTickets: data.openTickets
     };
     Object.entries(values).forEach(([id, value]) => { $(id).textContent = value ?? 0; });
+    // each segment of the fleet bar is as wide as its share of the bikes
+    ['AVAILABLE', 'IN_USE', 'RESERVED', 'MAINTENANCE', 'RETIRED'].forEach((status, i) => {
+      $('fleetBar').children[i].style.flexGrow = states[status] ?? 0;
+    });
     $('dashboardRentalsEmpty').classList.toggle('hidden', data.activeRentals !== 0);
     const byStatus = data.ticketsByStatus || {};
     $('ticketStatusCounts').textContent = `Abertos: ${byStatus.OPEN ?? 0} · Atribuídos: ${byStatus.ASSIGNED ?? 0} · Em curso: ${byStatus.IN_PROGRESS ?? 0}`;

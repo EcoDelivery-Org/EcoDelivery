@@ -1,5 +1,10 @@
 package pt.ua.tqs.ecodelivery.model;
 
+import java.util.Set;
+import java.util.HashSet;
+import java.time.LocalTime;
+import jakarta.persistence.ElementCollection;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
@@ -39,6 +44,17 @@ public class CompanyPolicy {
     private Integer maxActiveReservationsPerCourier;
 
     private LocalDateTime updatedAt;
+
+    /** US13: authorized daily schedule; both {@code null} means any time. */
+    private LocalTime usageWindowStart;
+
+    private LocalTime usageWindowEnd;
+
+    /** US13: who may use each vehicle type; a type without entries is open to every courier. */
+    @ElementCollection
+    @CollectionTable(name = "company_vehicle_eligibility", joinColumns = @JoinColumn(name = "policy_id"))
+    @OnDelete(action = OnDeleteAction.CASCADE)
+    private Set<VehicleEligibility> vehicleEligibility = new HashSet<>();
 
     protected CompanyPolicy() {
         // required by JPA
@@ -86,6 +102,23 @@ public class CompanyPolicy {
 
     public void setMaxActiveReservationsPerCourier(Integer maxActiveReservationsPerCourier) {
         this.maxActiveReservationsPerCourier = maxActiveReservationsPerCourier;
+    }
+
+    public LocalTime getUsageWindowStart() {
+        return usageWindowStart;
+    }
+
+    public LocalTime getUsageWindowEnd() {
+        return usageWindowEnd;
+    }
+
+    public void setUsageWindow(LocalTime start, LocalTime end) {
+        this.usageWindowStart = start;
+        this.usageWindowEnd = end;
+    }
+
+    public Set<VehicleEligibility> getVehicleEligibility() {
+        return vehicleEligibility;
     }
 
     public LocalDateTime getUpdatedAt() {

@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.payment;
 
+import pt.ua.tqs.ecodelivery.exception.BusinessRuleException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.returnsFirstArg;
@@ -222,7 +223,7 @@ class BillingServiceTest {
     }
 
     @Test
-    @DisplayName("DEC-19/DEC-20: the usage fee is recorded with the session as a succeeded (simulated) payment")
+    @DisplayName("DEC-19: the usage fee is charged through the gateway and recorded with the session")
     void chargeUsage() {
         Reservation session = session(Duration.ofHours(2).plusMinutes(30));
 
@@ -231,7 +232,7 @@ class BillingServiceTest {
         assertThat(p.getType()).isEqualTo(PaymentType.USAGE);
         assertThat(p.getAmount()).isEqualByComparingTo("2.00");
         assertThat(p.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
-        assertThat(p.getGatewayReference()).startsWith("SIM-");
+        assertThat(p.getGatewayReference()).isEqualTo("GW-1");
         assertThat(p.getReservation()).isSameAs(session);
         assertThat(p.getCourier()).isSameAs(session.getCourier());
         assertThat(p.getCreatedAt()).isEqualTo(NOW);
@@ -243,6 +244,41 @@ class BillingServiceTest {
     void freeUsageIsNotRecorded() {
         assertThat(billing.chargeUsage(session(Duration.ofMinutes(60)))).isNull();
         verify(paymentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("A refused usage fee is recorded as failed, with the reason")
+    void refusedUsageFee() {
+        when(gateway.charge(anyString(), any(BigDecimal.class), anyString()))
+                .thenReturn(PaymentResult.declined("no funds"));
+
+        Payment p = billing.chargeUsage(session(Duration.ofHours(2)));
+
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(p.getFailureReason()).isEqualTo("no funds");
+    }
+
+    @Test
+    @DisplayName("US12: a failed usage fee that is paid again stops being owed")
+    void retryFailedUsageFee() {
+        Payment p = failed(PaymentType.USAGE, "2.00");
+        p.setFailureReason("no funds");
+        when(paymentRepository.findById(3L)).thenReturn(Optional.of(p));
+
+        Payment paid = billing.retry(3L);
+
+        assertThat(paid.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(paid.getGatewayReference()).isEqualTo("GW-1");
+        assertThat(paid.getFailureReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("A refused deposit cannot be paid again: no bike was released for it")
+    void depositCannotBeRetried() {
+        when(paymentRepository.findById(4L)).thenReturn(Optional.of(failed(PaymentType.DEPOSIT, "10.00")));
+
+        assertThatThrownBy(() -> billing.retry(4L)).isInstanceOf(BusinessRuleException.class);
+        verify(gateway, never()).charge(anyString(), any(BigDecimal.class), anyString());
     }
 
     // ---------------------------------------------------------------- US 12: owed amount

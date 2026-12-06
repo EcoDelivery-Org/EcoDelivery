@@ -29,6 +29,13 @@ public class GlobalExceptionHandler {
                 "The resource was modified by another request; please retry");
     }
 
+    /** 409 Conflict when the database refuses the change, e.g. deleting a record that history refers to */
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ProblemDetail handleDataIntegrity(org.springframework.dao.DataIntegrityViolationException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "The change conflicts with existing records that refer to this resource");
+    }
+
     /** 400 Bad Request for validation errors */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidation(MethodArgumentNotValidException ex) {
