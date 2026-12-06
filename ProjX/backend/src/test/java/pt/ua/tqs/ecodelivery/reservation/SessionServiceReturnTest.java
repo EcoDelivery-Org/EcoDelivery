@@ -325,11 +325,11 @@ class SessionServiceReturnTest {
     }
 
     @Test
-    @DisplayName("DEC-21: no overtime is charged at the return in US 11 (left for US 16)")
-    void noOvertimeIsChargedAtTheReturn() {
-        service().returnBike(RETURN_HUB_ID, BIKE_ID, REPORTED_BATTERY);
+    @DisplayName("US16: overtime is charged at the return")
+    void overtimeIsChargedAtTheReturn() {
+        Reservation completed = service().returnBike(RETURN_HUB_ID, BIKE_ID, REPORTED_BATTERY);
 
-        verify(billingService, never()).chargeOvertime(any());
+        verify(billingService).chargeOvertime(completed);
     }
 
     // ---------------------------------------------------------------- DEC-16 / PROP-11: lock
