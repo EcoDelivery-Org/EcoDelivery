@@ -68,7 +68,7 @@ public class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "TECHNICIAN")
                     .requestMatchers("/api/maintenance/tickets/**")
                         .hasAnyRole("ADMIN", "OPERATOR")
-                    .requestMatchers("/api/companies/*/policy/**")
+                    .requestMatchers("/api/companies/*/policy/**", "/api/companies/*/dashboard")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers("/api/companies/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*/history/**")

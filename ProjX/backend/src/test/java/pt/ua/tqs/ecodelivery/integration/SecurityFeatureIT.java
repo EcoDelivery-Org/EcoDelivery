@@ -108,7 +108,18 @@ class SecurityFeatureIT {
         mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + managerToken))
                 .andExpect(status().isForbidden());
 
+        // US07: the dashboard is open to the company's own manager only
+        mockMvc.perform(get("/api/companies/" + company.getId() + "/dashboard")
+                        .header("Authorization", "Bearer " + managerToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/companies/" + otherCompany.getId() + "/dashboard")
+                        .header("Authorization", "Bearer " + managerToken))
+                .andExpect(status().isForbidden());
+
         String courierToken = login("courier@example.test", "account-password");
+        mockMvc.perform(get("/api/companies/" + company.getId() + "/dashboard")
+                        .header("Authorization", "Bearer " + courierToken))
+                .andExpect(status().isForbidden());
         mockMvc.perform(get("/api/couriers/" + courier.getId())
                         .header("Authorization", "Bearer " + courierToken))
                 .andExpect(status().isOk())
