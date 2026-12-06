@@ -69,6 +69,22 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
                                 @Param("from") LocalDateTime from,
                                 @Param("to") LocalDateTime to);
 
+    /**
+     * US07: usage sessions of a company's couriers that overlap {@code [from, to)}, including the
+     * ones still in use.
+     */
+    @Query("""
+            select r from Reservation r
+            where r.courier.company.id = :companyId
+              and r.status in (pt.ua.tqs.ecodelivery.model.ReservationStatus.IN_USE,
+                               pt.ua.tqs.ecodelivery.model.ReservationStatus.COMPLETED)
+              and r.actualStart < :to
+              and (r.actualEnd is null or r.actualEnd > :from)
+            """)
+    List<Reservation> findCompanySessions(@Param("companyId") Long companyId,
+                                          @Param("from") LocalDateTime from,
+                                          @Param("to") LocalDateTime to);
+
     /** Finds all reservations belonging to a courier, ordered from newest to oldest. */
     List<Reservation> findByCourierIdOrderByPlannedStartDesc(Long courierId);
 }

@@ -1,11 +1,15 @@
 package pt.ua.tqs.ecodelivery.service;
 
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
+import java.time.Clock;
+import java.time.Duration;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
 import pt.ua.tqs.ecodelivery.model.Bike;
 import pt.ua.tqs.ecodelivery.model.Hub;
+import pt.ua.tqs.ecodelivery.observability.ServiceMetrics;
 import pt.ua.tqs.ecodelivery.port.TelemetryIngestionPort;
 import pt.ua.tqs.ecodelivery.repository.BikeRepository;
 import pt.ua.tqs.ecodelivery.repository.HubRepository;
@@ -16,9 +20,21 @@ public class TelemetryProcessingService implements TelemetryIngestionPort {
     private final BikeRepository bikes;
     private final HubRepository hubs;
 
+    private final ServiceMetrics metrics;
+    private final Clock clock;
+
+    /** Kept for backwards compatibility; the telemetry lag is not measured. */
     public TelemetryProcessingService(BikeRepository bikes, HubRepository hubs) {
+        this(bikes, hubs, null, Clock.systemUTC());
+    }
+
+    @Autowired
+    public TelemetryProcessingService(BikeRepository bikes, HubRepository hubs, ServiceMetrics metrics,
+                                      Clock clock) {
         this.bikes = bikes;
         this.hubs = hubs;
+        this.metrics = metrics;
+        this.clock = clock;
     }
 
     @Override
@@ -46,5 +62,8 @@ public class TelemetryProcessingService implements TelemetryIngestionPort {
         bike.setFault(reading.fault());
         bike.setLastTelemetryTimestamp(reading.timestamp());
         bikes.save(bike);
+        if (metrics != null) {
+            metrics.recordTelemetryLag(Duration.between(reading.timestamp(), clock.instant()));
+        }
     }
 }

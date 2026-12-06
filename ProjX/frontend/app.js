@@ -149,6 +149,7 @@ function showView(name) {
   if (name === 'overview' && !wasOverview) refreshDashboard();
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
+  if (name === 'client' && !$('appView').classList.contains('hidden')) loadClientDashboard();
   if (name === 'hubs' && map.instance) {
     map.instance.invalidateSize();
     if (!map.fitted) fitHubMap();
@@ -181,6 +182,7 @@ async function refreshAll() {
   renderCouriers();       // company names and courier counts
   renderStats();
   renderTechnician();
+  if ($('view-client').classList.contains('active')) await loadClientDashboard();
 }
 
 async function safeLoad(fn, label) {
@@ -711,6 +713,9 @@ function setupForms() {
     toast(`Estafeta "${c.name}" criado.`, 'success');
   });
 
+  $('kpiCompany').addEventListener('change', loadClientDashboard);
+  $('kpiFilterForm').addEventListener('submit', (e) => { e.preventDefault(); loadClientDashboard(); });
+
   $('paymentCourierId').addEventListener('change', reloadHistory);
   $('historyFilterForm').addEventListener('submit', (e) => { e.preventDefault(); reloadHistory(); });
   $('historyToday').addEventListener('click', () => {
@@ -1197,6 +1202,71 @@ function fmtMoney(amount) {
 // yyyy-mm-dd in the browser's local time (the platform's time, DEC-36)
 function localDate(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// ================= Client dashboard: KPIs and SLA (US07) =================
+let kpiRequest = 0;
+
+async function loadClientDashboard() {
+  // The view can be opened before the companies have been loaded
+  if (!state.companies.length) await loadCompanies();
+  fillSelect('kpiCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  const companyId = $('kpiCompany').value;
+  if (!companyId) return clearClientDashboard('Ainda não existem empresas.');
+
+  const params = new URLSearchParams();
+  if ($('kpiFrom').value) params.set('from', $('kpiFrom').value);
+  if ($('kpiTo').value) params.set('to', $('kpiTo').value);
+  const request = ++kpiRequest;
+  try {
+    const data = await api(`/companies/${encodeURIComponent(companyId)}/dashboard?${params}`);
+    if (request === kpiRequest) renderClientDashboard(data);   // ignore an overtaken reply
+  } catch (err) {
+    if (request === kpiRequest) clearClientDashboard(err.message);
+  }
+}
+
+function setKpi(id, value, detail = '') {
+  $(id).textContent = value;
+  $(`${id}Detail`).textContent = detail;
+}
+
+function clearClientDashboard(message) {
+  ['kpiUtilization', 'kpiAvailability', 'kpiUses', 'kpiUsesPerDay', 'kpiSla', 'kpiRepair',
+    'kpiLatency', 'kpiErrorRate', 'kpiLag'].forEach(id => setKpi(id, '—'));
+  setEmpty($('kpiPerDayBody'), 2, 'Sem dados.');
+  $('kpiStatus').textContent = message;
+}
+
+function renderClientDashboard(d) {
+  const { utilization: u, availability: a, usage, maintenance: m, serviceMetrics: s } = d;
+  $('kpiStatus').textContent = `Período: ${d.from} a ${d.to}`;
+  setKpi('kpiUtilization', fmtPercent(u.rate), `${u.usedHours.toFixed(1)} h de ${u.fleetHours.toFixed(0)} h-veículo`);
+  setKpi('kpiAvailability', fmtPercent(a.rate), `${a.vehiclesInService} de ${a.fleetSize} e-bikes em serviço`);
+  setKpi('kpiUses', usage.totalUses);
+  setKpi('kpiUsesPerDay', usage.averagePerDay.toFixed(2));
+  setKpi('kpiSla', fmtPercent(m.slaComplianceRate), `${m.slaMet} cumpridos · ${m.slaBreached} em falta`);
+  setKpi('kpiRepair', m.averageRepairHours == null ? '—' : `${m.averageRepairHours.toFixed(1)} h`,
+    `${m.repairedTickets} ticket(s) fechado(s)`);
+  setKpi('kpiLatency', fmtMillis(s.apiLatencyP95Ms), `média ${fmtMillis(s.apiLatencyMeanMs)}`);
+  setKpi('kpiErrorRate', fmtPercent(s.apiErrorRate), `${s.apiRequests} pedido(s)`);
+  setKpi('kpiLag', fmtMillis(s.telemetryLagP95Ms),
+    `média ${fmtMillis(s.telemetryLagMeanMs)} · ${s.telemetryReadings} leitura(s)`);
+
+  const max = Math.max(1, ...usage.perDay.map(day => day.uses));
+  $('kpiPerDayBody').innerHTML = [...usage.perDay].reverse().map(day => `
+    <tr>
+      <td>${esc(day.date)}</td>
+      <td>${day.uses}<div class="bar"><div style="width:${Math.round((day.uses / max) * 100)}%"></div></div></td>
+    </tr>`).join('');
+}
+
+function fmtPercent(ratio) {
+  return ratio == null ? '—' : `${(ratio * 100).toFixed(1)}%`;
+}
+
+function fmtMillis(ms) {
+  return ms == null ? '—' : `${Math.round(ms)} ms`;
 }
 
 // ================= Company policy (US13) =================

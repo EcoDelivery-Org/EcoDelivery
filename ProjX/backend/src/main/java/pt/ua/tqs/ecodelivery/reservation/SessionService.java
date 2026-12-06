@@ -320,7 +320,11 @@ public class SessionService {
         return expiredReservations;
     }
 
-    /** Periodic scheduled trigger to clean up expired holds automatically. */
+    /**
+     * Periodic scheduled trigger to clean up expired holds automatically. It needs its own
+     * transaction: the call to {@link #expireHolds} does not go through the Spring proxy.
+     */
+    @Transactional
     @org.springframework.scheduling.annotation.Scheduled(fixedRateString = "${ecodelivery.policy.hold-expiration-interval:10000}")
     public void scheduledExpireHolds() {
         expireHolds();
