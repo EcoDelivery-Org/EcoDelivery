@@ -68,6 +68,13 @@ class SecurityFeatureIT {
     }
 
     @Test
+    void authStatusIsPublicAndReportsSecurityEnabled() throws Exception {
+        mockMvc.perform(get("/api/auth/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.securityEnabled", is(true)));
+    }
+
+    @Test
     void bootstrapLoginAndRoleScopes() throws Exception {
         mockMvc.perform(get("/api/admin/users")).andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)

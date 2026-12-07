@@ -28,6 +28,8 @@ ecodelivery:
     bootstrap-admin:
       email: ${ECODELIVERY_ADMIN_EMAIL:}
       password: ${ECODELIVERY_ADMIN_PASSWORD:}
+    # optional: seeds one demo account per role with this password (only with security enabled)
+    demo-password: ${ECODELIVERY_DEMO_PASSWORD:}
   telemetry:
     # key the telemetry producer sends in X-Telemetry-Key; required when security is enabled
     api-key: ${ECODELIVERY_TELEMETRY_API_KEY:}

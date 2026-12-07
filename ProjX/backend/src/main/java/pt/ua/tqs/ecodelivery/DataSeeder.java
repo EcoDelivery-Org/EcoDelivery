@@ -2,6 +2,7 @@ package pt.ua.tqs.ecodelivery;
 
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.model.Bike;
@@ -17,6 +18,7 @@ import pt.ua.tqs.ecodelivery.repository.HubRepository;
 /** Loads demo data into an empty database so the platform can be tried out straight away. */
 @Component
 @ConditionalOnProperty(name = "ecodelivery.seed.enabled", havingValue = "true")
+@Order(0)
 public class DataSeeder implements CommandLineRunner {
 
     private final CompanyRepository companyRepository;
