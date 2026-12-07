@@ -49,8 +49,9 @@ public class SecurityConfiguration {
             http.authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
         } else {
             http.authorizeHttpRequests(requests -> requests
-                    .requestMatchers("/api/auth/login", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
-                            "/actuator/health", "/", "/index.html", "/app.js", "/style.css", "/assets/**")
+                    .requestMatchers("/api/auth/login", "/api/auth/status", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
+                            "/actuator/health", "/", "/index.html", "/app.js", "/style.css", "/logo.png",
+                            "/favicon.ico", "/assets/**")
                         .permitAll()
                     // the producer authenticates with its own key, checked by TelemetryController
                     .requestMatchers(HttpMethod.POST, "/api/telemetry").permitAll()

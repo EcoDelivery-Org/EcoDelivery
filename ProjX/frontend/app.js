@@ -10,7 +10,7 @@ const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
-  tickets: [], couriers: [], companies: [], history: null, bookableBikes: []
+  tickets: [], couriers: [], companies: [], history: null, bookableBikes: [], users: []
 };
 let refreshTimer = null;
 let telemetryTimer = null;
@@ -57,54 +57,154 @@ const PAYMENT_STATUS = {
   FAILED:    { label: 'Falhou', cls: 'badge-danger' }
 };
 
-// ================= Bootstrapping & auth =================
-document.addEventListener('DOMContentLoaded', () => {
-  $('loginForm').addEventListener('submit', onLogin);
-  $('logoutBtn').addEventListener('click', logout);
+// ================= Bootstrapping & auth (US14) =================
+const ROLE_LABEL = {
+  ADMIN: 'Administrador', OPERATOR: 'Operador', TECHNICIAN: 'Técnico',
+  COMPANY_MANAGER: 'Gestor de empresa', COURIER: 'Estafeta'
+};
 
-  const user = sessionStorage.getItem(SESSION_KEY);
-  if (user) enterApp(user);
+// What each role may load from the API (mirrors SecurityConfiguration on the backend).
+const ROLE_ACCESS = {
+  dashboard:    ['ADMIN', 'OPERATOR'],
+  fleet:        ['ADMIN', 'OPERATOR', 'TECHNICIAN', 'COURIER'],
+  logs:         ['ADMIN', 'OPERATOR'],
+  reservations: ['ADMIN', 'COURIER'],
+  tickets:      ['ADMIN', 'OPERATOR', 'TECHNICIAN'],
+  history:      ['ADMIN', 'COURIER'],
+  couriers:     ['ADMIN', 'COMPANY_MANAGER', 'COURIER'],
+  companies:    ['ADMIN', 'COMPANY_MANAGER'],
+  users:        ['ADMIN']
+};
+
+let session = null;   // { token, email, role, courierId, companyId, expiresAt, secured }
+let securityEnabled = true;
+let expiryTimer = null;
+
+const can = (area) => !!session && ROLE_ACCESS[area].includes(session.role);
+const viewAllowed = (name) => {
+  const btn = document.querySelector(`.nav-item[data-view="${name}"]`);
+  return !!btn && !!session && btn.dataset.roles.split(' ').includes(session.role);
+};
+const firstAllowedView = () =>
+  [...document.querySelectorAll('.nav-item')].map(b => b.dataset.view).find(viewAllowed) || 'overview';
+
+document.addEventListener('DOMContentLoaded', async () => {
+  $('loginForm').addEventListener('submit', onLogin);
+  $('logoutBtn').addEventListener('click', () => logout());
+
+  try {
+    const status = await fetch(`${API_BASE}/auth/status`).then(r => (r.ok ? r.json() : null));
+    securityEnabled = status ? status.securityEnabled : true;
+  } catch {
+    securityEnabled = true;
+  }
+  if (!securityEnabled) {
+    $('loginNote').textContent = 'Autenticação desativada neste ambiente: qualquer email permite entrar como administrador.';
+  }
+
+  const saved = readSession();
+  if (saved) enterApp(saved);
 });
 
-// Placeholder login: authentication is not implemented on the backend yet.
-function onLogin(e) {
-  e.preventDefault();
-  const email = $('loginEmail').value.trim();
-  if (!email || !$('loginPassword').value) return;
-  sessionStorage.setItem(SESSION_KEY, email);
-  $('loginForm').reset();
-  enterApp(email);
+function readSession() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY));
+    if (!saved || !saved.email || !saved.role) return null;
+    if (saved.secured !== securityEnabled) return null;
+    if (saved.secured && (!saved.token || new Date(saved.expiresAt) <= new Date())) return null;
+    return saved;
+  } catch {
+    return null;
+  }
 }
 
-function logout() {
+async function onLogin(e) {
+  e.preventDefault();
+  const email = $('loginEmail').value.trim();
+  const password = $('loginPassword').value;
+  if (!email || !password) return;
+  showLoginError('');
+  $('loginSubmit').disabled = true;
+  try {
+    let next;
+    if (securityEnabled) {
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
+      if (res.status === 401 || res.status === 400) throw new Error('Email ou palavra-passe inválidos.');
+      if (!res.ok) throw new Error(`Não foi possível iniciar sessão (erro ${res.status}).`);
+      const data = await res.json();
+      next = {
+        token: data.accessToken, email: data.email, role: data.role,
+        courierId: data.courierId, companyId: data.companyId, expiresAt: data.expiresAt, secured: true
+      };
+    } else {
+      next = { email, role: 'ADMIN', secured: false };
+    }
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    $('loginForm').reset();
+    enterApp(next);
+  } catch (err) {
+    showLoginError(err.message || 'Não foi possível contactar o servidor.');
+  } finally {
+    $('loginSubmit').disabled = false;
+  }
+}
+
+function showLoginError(message) {
+  $('loginError').textContent = message;
+  $('loginError').classList.toggle('hidden', !message);
+}
+
+function logout(message = '') {
+  session = null;
   sessionStorage.removeItem(SESSION_KEY);
   clearInterval(refreshTimer);
   clearInterval(dashboardTimer);
-  refreshTimer = null;
   clearInterval(telemetryTimer);
+  clearTimeout(expiryTimer);
+  refreshTimer = null;
   telemetryTimer = null;
   dashboardTimer = null;
+  expiryTimer = null;
+  Object.assign(state, {
+    hubs: [], bikes: [], logs: [], reservations: [], tickets: [], couriers: [], companies: [],
+    history: null, bookableBikes: [], users: []
+  });
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
+  showLoginError(message);
 }
 
 let appInitialised = false;
-function enterApp(email) {
+function enterApp(user) {
+  session = user;
   clearInterval(refreshTimer);
-  $('userEmail').textContent = email;
+  $('userEmail').textContent = user.email;
+  $('userRole').textContent = ROLE_LABEL[user.role] || user.role;
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
+  applyRole();
+
+  clearTimeout(expiryTimer);
+  if (user.secured) {
+    const ms = new Date(user.expiresAt) - new Date();
+    expiryTimer = setTimeout(() => logout('A sessão expirou. Volte a entrar.'), Math.max(ms, 0));
+  }
 
   if (!appInitialised) {
     setupNavigation();
     setupForms();
     setupTableActions();
     setupTechnician();
+    setupUsers();
     initHubMap();
     appInitialised = true;
   }
 
-  showView(location.hash.replace('#', '') || 'overview');
+  showView(location.hash.replace('#', '') || firstAllowedView());
   refreshAll();
   if ($('view-overview').classList.contains('active')) refreshDashboard();
   clearInterval(refreshTimer);
@@ -115,6 +215,25 @@ function enterApp(email) {
   dashboardTimer = setInterval(() => {
     if ($('view-overview').classList.contains('active') && !document.hidden) refreshDashboard();
   }, DASHBOARD_REFRESH_MS);
+}
+
+// Shows only the views this role may use and locks the fields that identify the user.
+function applyRole() {
+  document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('hidden', !viewAllowed(btn.dataset.view)));
+  document.querySelectorAll('.nav-group').forEach(group =>
+    group.classList.toggle('hidden', ![...group.querySelectorAll('.nav-item')].some(b => !b.classList.contains('hidden'))));
+
+  const courier = session.role === 'COURIER';
+  $('reservationCourierId').disabled = courier;
+  $('paymentCourierId').disabled = courier;
+
+  const technician = session.role === 'TECHNICIAN';
+  $('technicianName').readOnly = technician;
+  if (technician) $('technicianName').value = session.email;
+
+  // A company manager only sees their own company's couriers and policy.
+  const manager = session.role === 'COMPANY_MANAGER';
+  $('createCompanyForm').closest('.split').classList.toggle('hidden', manager);
 }
 
 // ================= Navigation =================
@@ -135,21 +254,21 @@ function setupNavigation() {
 }
 
 function showView(name) {
-  if (!$(`view-${name}`)) name = 'overview';
+  if (!$(`view-${name}`) || !viewAllowed(name)) name = firstAllowedView();
   const wasOverview = $('view-overview').classList.contains('active');
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
   clearInterval(telemetryTimer);
   telemetryTimer = null;
-  if (name === 'overview' && !$('appView').classList.contains('hidden')) {
+  if (name === 'overview' && can('dashboard') && !$('appView').classList.contains('hidden')) {
     loadTelemetryAlerts();
     telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
   }
   if (name === 'overview' && !wasOverview) refreshDashboard();
   // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
-  if (name === 'client' && !$('appView').classList.contains('hidden')) loadClientDashboard();
+  if (name === 'users') loadUsers().then(renderUsers);
   if (name === 'hubs' && map.instance) {
     map.instance.invalidateSize();
     if (!map.fitted) fitHubMap();
@@ -157,23 +276,51 @@ function showView(name) {
 }
 
 // ================= API helpers =================
-async function api(path, options = {}) {
+function authHeaders(extra = {}) {
+  return session?.token ? { ...extra, Authorization: `Bearer ${session.token}` } : extra;
+}
+
+async function apiFetch(path, options = {}) {
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    headers: options.body ? { 'Content-Type': 'application/json' } : undefined
+    headers: authHeaders(options.body ? { 'Content-Type': 'application/json' } : {})
   });
+  if (res.status === 401 && session?.secured) {
+    logout('A sessão expirou ou foi revogada. Volte a entrar.');
+    throw new Error('Sessão terminada.');
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
+    if (res.status === 403) throw new Error(err.detail || 'Não tem permissão para esta operação.');
     throw new Error(err.detail || err.message || `Erro ${res.status}`);
   }
+  return res;
+}
+
+async function api(path, options = {}) {
+  const res = await apiFetch(path, options);
   return res.status === 204 ? null : res.json();
+}
+
+// Downloads go through fetch so that the bearer token is sent.
+async function download(path) {
+  const res = await apiFetch(path);
+  const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'export';
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function refreshAll() {
   // Couriers first: the reservation and payment lists depend on the selected courier.
+  if (!session) return;
   await Promise.all([loadCouriers(), loadCompanies()]);
   renderCouriers();
-  await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments()]);
+  await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments(), loadUsers()]);
+  if (!session) return;   // signed out while loading
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes and couriers
   renderTickets();        // depends on bikes
@@ -182,7 +329,7 @@ async function refreshAll() {
   renderCouriers();       // company names and courier counts
   renderStats();
   renderTechnician();
-  if ($('view-client').classList.contains('active')) await loadClientDashboard();
+  if (can('users')) renderUsers();
 }
 
 async function safeLoad(fn, label) {
@@ -191,6 +338,7 @@ async function safeLoad(fn, label) {
 
 // ================= Hubs =================
 function loadHubs() {
+  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => {
     state.hubs = await api('/hubs');
     renderHubs();
@@ -334,10 +482,12 @@ const hubName = (id) => state.hubs.find(h => h.id === id)?.name || (id ? `Hub #$
 
 // ================= Bikes =================
 function loadBikes() {
+  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => { state.bikes = await api('/bikes'); }, 'e-bikes');
 }
 
 function loadBookableBikes() {
+  if (!can('fleet')) return Promise.resolve();
   return api('/bikes?status=AVAILABLE').then(bikes => { state.bookableBikes = bikes; })
     .catch(err => {
       console.error('Erro a carregar e-bikes disponíveis:', err);
@@ -395,6 +545,7 @@ function renderReservationBikeSelect() {
 
 // ================= Reservations =================
 async function loadReservations() {
+  if (!can('reservations')) return;
   const courierId = $('reservationCourierId').value;
   try {
     state.reservations = await api(courierId ? `/reservations?courierId=${encodeURIComponent(courierId)}` : '/reservations');
@@ -440,6 +591,7 @@ const PRIORITY_LABEL = { HIGH: 'Alta', MEDIUM: 'Média', LOW: 'Baixa' };
 
 // With a technician filled in, the backend returns that technician's queue (most urgent SLA first).
 function loadTickets() {
+  if (!can('tickets')) return Promise.resolve();
   return safeLoad(async () => {
     const technician = $('ticketTechnicianFilter').value.trim();
     state.tickets = await api(technician
@@ -488,6 +640,7 @@ function renderTicketBikeSelect() {
 
 // ================= Logs =================
 function loadLogs() {
+  if (!can('logs')) return Promise.resolve();
   return safeLoad(async () => {
     const type = $('logTypeFilter').value;
     state.logs = await api(type ? `/inventory/logs?type=${type}` : '/inventory/logs');
@@ -517,7 +670,7 @@ function renderLogs() {
 
 // ================= Stats =================
 async function loadTelemetryAlerts() {
-  if (telemetryLoading || !$('view-overview').classList.contains('active')
+  if (!can('dashboard') || telemetryLoading || !$('view-overview').classList.contains('active')
       || $('appView').classList.contains('hidden')) return;
   telemetryLoading = true;
   const tbody = $('telemetryAlertsBody');
@@ -554,7 +707,7 @@ function renderStats() {
 
 // Dashboard requests are independent so one failing section keeps the others usable.
 async function refreshDashboard() {
-  if (dashboardLoading || $('appView').classList.contains('hidden') || document.hidden) return;
+  if (!can('dashboard') || dashboardLoading || $('appView').classList.contains('hidden') || document.hidden) return;
   dashboardLoading = true;
   const [fleet, tickets] = await Promise.allSettled([
     api('/operator/fleet-status'), api('/operator/tickets/open')
@@ -732,7 +885,8 @@ function setupForms() {
   document.querySelectorAll('[data-export]').forEach(btn => btn.addEventListener('click', () => {
     const courierId = $('paymentCourierId').value;
     if (!courierId) return toast('Escolha um estafeta.', 'error');
-    window.location.href = `${API_BASE}/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`;
+    download(`/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`)
+      .catch(err => toast(err.message, 'error'));
   }));
   // A trip row expands to show each of its charges (DEC-29)
   $('paymentsTableBody').addEventListener('click', (e) => {
@@ -843,6 +997,7 @@ function technicianName() {
 }
 
 async function renderTechnician() {
+  if (!can('tickets')) return;
   const tbody = $('technicianTableBody');
   const name = technicianName();
   if (!name) return setEmpty(tbody, 5, 'Indique o seu nome para ver as tarefas.');
@@ -893,7 +1048,7 @@ function askCompletion() {
 }
 
 function setupTechnician() {
-  $('technicianName').value = localStorage.getItem('technicianName') || '';
+  if (session?.role !== 'TECHNICIAN') $('technicianName').value = localStorage.getItem('technicianName') || '';
   $('technicianName').addEventListener('change', () => {
     localStorage.setItem('technicianName', technicianName());
     renderTechnician();
@@ -1074,10 +1229,22 @@ async function loadHubBikes(hubId, name) {
 
 // ================= Couriers & companies =================
 function loadCouriers() {
-  return safeLoad(async () => { state.couriers = await api('/couriers'); }, 'estafetas');
+  if (!can('couriers')) return Promise.resolve();
+  return safeLoad(async () => {
+    // A courier may only read their own profile.
+    state.couriers = session.role === 'COURIER'
+      ? [await api(`/couriers/${encodeURIComponent(session.courierId)}`)]
+      : await api('/couriers');
+  }, 'estafetas');
 }
 
 function loadCompanies() {
+  if (!can('companies')) return Promise.resolve();
+  if (session.role === 'COMPANY_MANAGER') {
+    // Managers cannot list companies; they only manage the one linked to their account.
+    state.companies = [{ id: session.companyId, name: 'A minha empresa' }];
+    return Promise.resolve();
+  }
   return safeLoad(async () => { state.companies = await api('/companies'); }, 'empresas');
 }
 
@@ -1115,14 +1282,89 @@ function renderCouriers() {
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
       <td class="actions">
         <button class="btn btn-sm" data-company-policy="${c.id}">Política</button>
-        <button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>
+        ${session?.role === 'ADMIN' ? `<button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>` : ''}
       </td>
     </tr>`).join('');
+}
+
+// ================= User accounts (US14, admin only) =================
+function loadUsers() {
+  if (!can('users') || !session.secured) { state.users = []; return Promise.resolve(); }
+  return safeLoad(async () => { state.users = await api('/admin/users'); }, 'utilizadores');
+}
+
+function renderUsers() {
+  fillSelect('userAccountCourier', state.couriers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  fillSelect('userAccountCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  const tbody = $('usersTableBody');
+  if (!session?.secured) return setEmpty(tbody, 5, 'A autenticação está desativada neste ambiente.');
+  if (!state.users.length) return setEmpty(tbody, 5, 'Sem contas.');
+  tbody.innerHTML = state.users.map(u => {
+    const link = u.courierId ? `Estafeta: ${esc(courierName(u.courierId))}`
+      : u.companyId ? `Empresa: ${esc(companyName(u.companyId))}` : '—';
+    const self = u.email === session.email;
+    return `
+      <tr>
+        <td><strong>${esc(u.email)}</strong><div class="sub">#${u.id}</div></td>
+        <td>${esc(ROLE_LABEL[u.role] || u.role)}</td>
+        <td>${link}</td>
+        <td><span class="badge ${u.enabled ? 'badge-success' : 'badge-danger'}">${u.enabled ? 'Ativa' : 'Desativada'}</span></td>
+        <td class="actions">
+          <button class="btn btn-sm" data-user-password="${u.id}">Repor palavra-passe</button>
+          ${self ? '' : `<button class="btn btn-sm ${u.enabled ? 'btn-danger' : ''}" data-user-toggle="${u.id}" data-enabled="${u.enabled}">${u.enabled ? 'Desativar' : 'Ativar'}</button>`}
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function setupUsers() {
+  const syncLinkFields = () => {
+    const role = $('userAccountRole').value;
+    $('userAccountCourierField').classList.toggle('hidden', role !== 'COURIER');
+    $('userAccountCompanyField').classList.toggle('hidden', role !== 'COMPANY_MANAGER');
+  };
+  $('userAccountRole').addEventListener('change', syncLinkFields);
+  $('createUserForm').addEventListener('reset', () => setTimeout(syncLinkFields));
+  syncLinkFields();
+
+  handleForm('createUserForm', async () => {
+    const role = $('userAccountRole').value;
+    const payload = {
+      email: $('userAccountEmail').value.trim(),
+      password: $('userAccountPassword').value,
+      role,
+      courierId: role === 'COURIER' ? integerOrNull($('userAccountCourier').value) : null,
+      companyId: role === 'COMPANY_MANAGER' ? integerOrNull($('userAccountCompany').value) : null
+    };
+    await api('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Conta criada.', 'success');
+  });
+
+  $('usersTableBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    let body;
+    if (btn.dataset.userToggle) {
+      body = { enabled: btn.dataset.enabled !== 'true' };
+    } else if (btn.dataset.userPassword) {
+      const password = await askText('Repor palavra-passe', 'Nova palavra-passe');
+      if (!password) return;
+      body = { password };
+    } else {
+      return;
+    }
+    const id = btn.dataset.userToggle || btn.dataset.userPassword;
+    runAction(async () => {
+      await api(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      toast('Conta atualizada.', 'success');
+    });
+  });
 }
 
 // ================= History (US 12) =================
 // Trips (completed sessions) with their itemized charges, the session in use and the owed amount.
 async function loadPayments() {
+  if (!can('history')) return;
   const courierId = $('paymentCourierId').value;
   if (!courierId) { state.history = null; return; }
   try {
