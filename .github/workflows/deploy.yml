@@ -117,8 +117,19 @@ jobs:
             exit 1
           }
           install -m 644 ProjX/docker-compose.deploy.yml /opt/ecodelivery/docker-compose.deploy.yml
+          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/datasources
+          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/dashboards
+          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/alerting
+          install -d -m 755 /opt/ecodelivery/monitoring/grafana/dashboards
+          install -m 644 ProjX/monitoring/prometheus.yml /opt/ecodelivery/monitoring/prometheus.yml
+          install -m 644 ProjX/monitoring/blackbox.yml /opt/ecodelivery/monitoring/blackbox.yml
+          install -m 644 ProjX/monitoring/grafana/provisioning/datasources/prometheus.yml /opt/ecodelivery/monitoring/grafana/provisioning/datasources/prometheus.yml
+          install -m 644 ProjX/monitoring/grafana/provisioning/dashboards/ecodelivery.yml /opt/ecodelivery/monitoring/grafana/provisioning/dashboards/ecodelivery.yml
+          install -m 644 ProjX/monitoring/grafana/provisioning/alerting/availability.yml /opt/ecodelivery/monitoring/grafana/provisioning/alerting/availability.yml
+          install -m 644 ProjX/monitoring/grafana/dashboards/infrastructure.json /opt/ecodelivery/monitoring/grafana/dashboards/infrastructure.json
           cd /opt/ecodelivery
           compose=(docker compose --env-file .env -p ecodelivery -f docker-compose.deploy.yml)
+          monitoring_compose=(docker compose --env-file .env -p ecodelivery -f docker-compose.deploy.yml --profile monitoring)
           report_failure() {
             echo "Deployment failed for $IMAGE_TAG; current container status and recent logs:" >&2
             "${compose[@]}" ps >&2 || true
@@ -126,6 +137,7 @@ jobs:
           }
           trap report_failure ERR
           "${compose[@]}" config --quiet
+          "${monitoring_compose[@]}" config --quiet
           "${compose[@]}" pull backend frontend telemetry-simulator
           "${compose[@]}" up -d --no-build --wait
           for attempt in {1..24}; do
@@ -139,5 +151,19 @@ jobs:
             sleep 5
           done
           "${compose[@]}" exec -T frontend curl --fail --silent --show-error --output /dev/null http://127.0.0.1/
+          # Update an already running stack; first activation remains an operator action.
+          if [ -n "$("${monitoring_compose[@]}" ps -q grafana prometheus blackbox-exporter)" ]; then
+            config_hash=$(find monitoring -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f1)
+            previous_hash=$(cat monitoring-config.sha 2>/dev/null || true)
+            "${monitoring_compose[@]}" pull grafana prometheus blackbox-exporter
+            "${monitoring_compose[@]}" run --rm --no-deps --entrypoint /bin/promtool prometheus check config /etc/prometheus/prometheus.yml
+            "${monitoring_compose[@]}" run --rm --no-deps blackbox-exporter --config.file=/etc/blackbox_exporter/blackbox.yml --config.check
+            if [ "$config_hash" != "$previous_hash" ]; then
+              "${monitoring_compose[@]}" up -d --no-deps --force-recreate grafana prometheus blackbox-exporter
+            else
+              "${monitoring_compose[@]}" up -d --no-deps grafana prometheus blackbox-exporter
+            fi
+            printf '%s\n' "$config_hash" > monitoring-config.sha
+          fi
           printf '%s\n' "$IMAGE_TAG" > deployed.sha
           echo "Deployed and healthy: $IMAGE_TAG"

@@ -1,0 +1,67 @@
+{
+  "id": null,
+  "uid": "ecodelivery-infrastructure",
+  "title": "EcoDelivery — Infrastructure Monitoring",
+  "tags": ["ecodelivery", "infrastructure"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "editable": false,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Frontend availability",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{job=\"blackbox-http\",service=\"frontend\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 2,
+      "title": "Backend availability",
+      "type": "stat",
+      "gridPos": {"x": 8, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{job=\"blackbox-http\",service=\"backend\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 3,
+      "title": "PostgreSQL availability",
+      "type": "stat",
+      "gridPos": {"x": 16, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{job=\"blackbox-tcp\",service=\"database\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 4,
+      "title": "HTTP probe duration",
+      "description": "End-to-end duration measured by Blackbox Exporter; includes connection and response handling.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 5, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_duration_seconds{job=\"blackbox-http\"}", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 5,
+      "title": "Availability history",
+      "description": "Probe status is 1 for UP and 0 for DOWN. No data means the monitoring pipeline has not supplied a sample.",
+      "type": "state-timeline",
+      "gridPos": {"x": 0, "y": 13, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{job=~\"blackbox-http|blackbox-tcp\"}", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"showValue": "auto", "rowHeight": 0.8, "mergeValues": false, "legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    }
+  ]
+}
