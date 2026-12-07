@@ -183,6 +183,54 @@ class BillingServiceTest {
     }
 
     @Test
+    @DisplayName("US16: the overtime penalty goes through the payment gateway and is recorded as SUCCEEDED")
+    void overtimeIsChargedThroughGateway() {
+        Payment p = billing.chargeOvertime(reservation(NOW, NOW.plusMinutes(10)));
+
+        verify(gateway).charge(eq("courier-9"), eq(new BigDecimal("1.00")), anyString());
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.SUCCEEDED);
+        assertThat(p.getGatewayReference()).isEqualTo("GW-1");
+        verify(paymentRepository).save(p);
+    }
+
+    @Test
+    @DisplayName("US16: a declined overtime penalty is recorded as FAILED, becomes a debt and is not thrown")
+    void declinedOvertimeIsRecordedAsFailed() {
+        when(gateway.charge(anyString(), any(BigDecimal.class), anyString()))
+                .thenReturn(PaymentResult.declined("Insufficient funds"));
+
+        Payment p = billing.chargeOvertime(reservation(NOW, NOW.plusMinutes(10)));
+
+        assertThat(p.getType()).isEqualTo(PaymentType.OVERTIME);
+        assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+        assertThat(p.getFailureReason()).isEqualTo("Insufficient funds");
+        assertThat(p.getAmount()).isEqualByComparingTo("1.00");
+    }
+
+    @Test
+    @DisplayName("US16: no gateway call when there is no overtime")
+    void noGatewayCallWithoutOvertime() {
+        billing.chargeOvertime(reservation(NOW, NOW));
+
+        verify(gateway, never()).charge(anyString(), any(BigDecimal.class), anyString());
+    }
+
+    @Test
+    @DisplayName("US16: the courier's company rate is used instead of the platform rate")
+    void companyRateIsUsed() {
+        pt.ua.tqs.ecodelivery.policy.CompanyPolicyService companies =
+                org.mockito.Mockito.mock(pt.ua.tqs.ecodelivery.policy.CompanyPolicyService.class);
+        when(companies.forCourier(any())).thenReturn(new pt.ua.tqs.ecodelivery.policy.EffectivePolicy(
+                1L, Duration.ofHours(6), new BigDecimal("10.00"), new BigDecimal("0.50"), 1, 20, true,
+                null, null, null, null, null));
+        ReflectionTestUtils.invokeMethod(billing, "setCompanyPolicies", companies);
+
+        Payment p = billing.chargeOvertime(reservation(NOW, NOW.plusMinutes(10)));
+
+        assertThat(p.getAmount()).isEqualByComparingTo("5.00");
+    }
+
+    @Test
     @DisplayName("No overtime charge when the bike came back on time or the session has no end")
     void noOvertime() {
         assertThat(billing.chargeOvertime(reservation(NOW, NOW.minusMinutes(5)))).isNull();

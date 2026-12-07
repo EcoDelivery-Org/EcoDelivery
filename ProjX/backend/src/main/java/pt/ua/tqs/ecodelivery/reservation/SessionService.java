@@ -235,7 +235,7 @@ public class SessionService {
      * <p>All checks run first, so a rejected return changes nothing (PROP-10); then the session
      * ends, the bike becomes AVAILABLE at the hub with the reported battery (DEC-15) unless it was
      * sent to maintenance during the session (DEC-27), the usage fee
-     * is charged (DEC-19) and the deposit refunded (DEC-18); the hub locks the bike only once all
+     * is charged (DEC-19), any overtime penalised (US16) and the deposit refunded (DEC-18); the hub locks the bike only once all
      * of this is committed (DEC-16, PROP-11).
      */
     @Transactional
@@ -265,6 +265,8 @@ public class SessionService {
         bikeRepository.save(bike);
 
         billingService.chargeUsage(completed);
+        // US16: time beyond the planned end is penalised through the payment gateway
+        billingService.chargeOvertime(completed);
         // with company policies the deposit charged may differ from today's rule, so always look for it
         if (companyPolicies != null || policyService.isDepositRequired()) {
             billingService.refundDeposit(completed);
@@ -320,7 +322,11 @@ public class SessionService {
         return expiredReservations;
     }
 
-    /** Periodic scheduled trigger to clean up expired holds automatically. */
+    /**
+     * Periodic scheduled trigger to clean up expired holds automatically. It needs its own
+     * transaction: the call to {@link #expireHolds} does not go through the Spring proxy.
+     */
+    @Transactional
     @org.springframework.scheduling.annotation.Scheduled(fixedRateString = "${ecodelivery.policy.hold-expiration-interval:10000}")
     public void scheduledExpireHolds() {
         expireHolds();

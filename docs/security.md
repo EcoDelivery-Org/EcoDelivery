@@ -44,7 +44,7 @@ The `COURIER` role requires `courierId`; `COMPANY_MANAGER` requires `companyId`.
 | `ADMIN` | All classified API functions and account administration |
 | `OPERATOR` | Hub/bike inventory, fleet operations, inventory logs, and creating, assigning and closing maintenance tickets |
 | `TECHNICIAN` | Reading, starting and completing their own tickets (the technician name is the account email); hub/bike discovery |
-| `COMPANY_MANAGER` | Usage policy of the linked company and its couriers |
+| `COMPANY_MANAGER` | Usage policy of the linked company and its couriers, and its KPI/SLA dashboard (US07) |
 | `COURIER` | Hub/bike discovery, own reservations/sessions and returns, own profile, history and payments |
 
 `POST /api/telemetry` does not use accounts: the producer sends `ECODELIVERY_TELEMETRY_API_KEY` in the `X-Telemetry-Key` header.
