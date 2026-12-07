@@ -10,7 +10,6 @@ import java.time.Duration;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
@@ -94,7 +93,12 @@ public class BillingService {
         callGateway(() -> paymentGateway.refund(deposit.getGatewayReference(), deposit.getAmount()));
     }
 
-    /** Charges the time used beyond the reservation's planned end, if any. */
+    /**
+     * US16: charges, through the payment gateway, the time used beyond the reservation's planned end
+     * at the courier's company rate (platform rate when the company has none). A bike returned on
+     * time is not charged and {@code null} is returned. A declined charge is recorded as FAILED, so
+     * it becomes a debt of the courier (DEC-33) that never blocks the return.
+     */
     @Transactional
     public Payment chargeOvertime(Reservation reservation) {
         if (reservation.getPlannedEnd() == null || reservation.getActualEnd() == null) {
@@ -102,21 +106,29 @@ public class BillingService {
         }
         Duration overtime = Duration.between(reservation.getPlannedEnd().atZone(clock.getZone()),
                 reservation.getActualEnd().atZone(clock.getZone()));
-        BigDecimal fee = calculateOvertimeFee(overtime);
+        BigDecimal rate = companyPolicies == null ? policyService.getOvertimeRatePerMinute()
+                : companyPolicies.forCourier(reservation.getCourier()).overtimeRatePerMinute();
+        BigDecimal fee = calculateOvertimeFee(overtime, rate);
         if (fee.signum() <= 0) {
             return null;
         }
-        return record(reservation, PaymentType.OVERTIME, fee);
+        PaymentResult result = callGateway(() -> paymentGateway.charge(payer(reservation.getCourier()), fee,
+                "Overtime penalty for reservation " + reservation.getId()));
+        return record(reservation, PaymentType.OVERTIME, fee, result);
     }
 
-    /** Overtime fee: each started minute is billed at the configured rate. */
+    /** Overtime fee at the platform rate: each started minute is billed. */
     public BigDecimal calculateOvertimeFee(Duration overtime) {
+        return calculateOvertimeFee(overtime, policyService.getOvertimeRatePerMinute());
+    }
+
+    /** Overtime fee: each started minute is billed at the given rate. */
+    public BigDecimal calculateOvertimeFee(Duration overtime, BigDecimal ratePerMinute) {
         if (overtime == null || overtime.isNegative() || overtime.isZero()) {
             return BigDecimal.ZERO.setScale(2);
         }
         long minutes = overtime.toMinutes() + (overtime.toSecondsPart() > 0 || overtime.toNanosPart() > 0 ? 1 : 0);
-        return policyService.getOvertimeRatePerMinute().multiply(BigDecimal.valueOf(minutes))
-                .setScale(2, RoundingMode.HALF_UP);
+        return ratePerMinute.multiply(BigDecimal.valueOf(minutes)).setScale(2, RoundingMode.HALF_UP);
     }
 
     /**
@@ -207,18 +219,6 @@ public class BillingService {
         payment.setStatus(result.approved() ? PaymentStatus.SUCCEEDED : PaymentStatus.FAILED);
         payment.setGatewayReference(result.reference());
         payment.setFailureReason(result.failureReason());
-        payment.setCreatedAt(LocalDateTime.now(clock));
-        return paymentRepository.save(payment);
-    }
-
-    private Payment record(Reservation reservation, PaymentType type, BigDecimal amount) {
-        Payment payment = new Payment();
-        payment.setReservation(reservation);
-        payment.setCourier(reservation.getCourier());
-        payment.setType(type);
-        payment.setAmount(amount);
-        payment.setStatus(PaymentStatus.SUCCEEDED);
-        payment.setGatewayReference("SIM-" + UUID.randomUUID());
         payment.setCreatedAt(LocalDateTime.now(clock));
         return paymentRepository.save(payment);
     }
