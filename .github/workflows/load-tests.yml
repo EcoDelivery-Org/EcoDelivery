@@ -1,27 +1,32 @@
-# ECO-52: k6 load test validating SLO1 and SLO3 (Product Specs, Table 4) against the whole
-# application started with Docker Compose. Runs nightly and on demand; a missed SLO fails the job.
+# ECO-52: k6 load tests (ProjX/load-tests) against the whole application started with Docker
+# Compose. Nightly: smoke + average load (SLO1/SLO3). Weekly: stress + spike. On demand: any type.
+# A missed threshold fails the job, except in the breakpoint test, whose purpose is to break.
 name: Load tests (k6)
 
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '0 3 * * *'     # nightly: smoke, average-load
+    - cron: '0 4 * * 0'     # Sundays: stress, spike
   workflow_dispatch:
     inputs:
-      vus:
-        description: Concurrent users
-        default: '50'
+      test:
+        description: Load test type
+        type: choice
+        default: average-load
+        options: [smoke, average-load, stress, spike, soak, breakpoint]
       duration:
-        description: Duration at full load (k6 format, e.g. 2m)
-        default: '2m'
+        description: Time at full load (k6 format, e.g. 3m); empty = the test's default
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
-  slo:
-    name: SLO1 / SLO3 with k6
+  k6:
+    name: k6 load tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: ProjX
@@ -31,6 +36,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Choose the tests
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tests="${{ inputs.test }}"
+          elif [ "${{ github.event.schedule }}" = "0 4 * * 0" ]; then
+            tests="stress spike"
+          else
+            tests="smoke average-load"
+          fi
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
 
       - name: Configure the application
         run: |
@@ -60,14 +76,30 @@ jobs:
       - name: Install k6
         uses: grafana/setup-k6-action@v1
 
-      - name: Run the load test
+      - name: Run the load tests
         working-directory: ProjX/load-tests
+        env:
+          DURATION: ${{ inputs.duration }}
         run: |
           mkdir -p results
-          k6 run --no-color \
-            -e BASE_URL="$BASE_URL" -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-            -e VUS="${{ inputs.vus || '50' }}" -e DURATION="${{ inputs.duration || '2m' }}" \
-            reservation-slo.js
+          failed=0
+          for test in $TESTS; do
+            echo "::group::$test"
+            args=(-e BASE_URL="$BASE_URL" -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_PASSWORD="$ADMIN_PASSWORD")
+            [ -n "$DURATION" ] && args+=(-e DURATION="$DURATION")
+            set +e
+            k6 run --no-color "${args[@]}" "$test.js"
+            code=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$test" = "breakpoint" ] && [ "$code" -eq 99 ]; then
+              echo "breakpoint: the limit was found (thresholds crossed), as expected"
+            elif [ "$code" -ne 0 ]; then
+              echo "::error::$test failed (k6 exit code $code)"
+              failed=1
+            fi
+          done
+          exit $failed
 
       - name: Keep the results
         if: always()

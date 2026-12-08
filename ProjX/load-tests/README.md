@@ -1,6 +1,7 @@
 # Load tests (k6) – ECO-52
 
-`reservation-slo.js` validates two Service Level Objectives of the Product Specs (Table 4):
+Six k6 tests, one per common type of load test, all running the same user journey against the
+whole application. They validate the Service Level Objectives of the Product Specs (Table 4):
 
 | SLO | Target | k6 threshold |
 |---|---|---|
@@ -10,20 +11,35 @@
 
 SLO2 (telemetry processed in under 5 s) is verified by an integration test, as the Specs state.
 
-## What the test does
+## The test types
+
+| Test | File | Load profile (defaults) | Thresholds | Question it answers |
+|---|---|---|---|---|
+| **Smoke** | `smoke.js` | 2 users, 30 s | SLO1, **no** errors, all reservations created | Do the script and the application work at all? Run it before the others |
+| **Average load** | `average-load.js` | ramp 30 s → **50 users** for 3 min → ramp 30 s | SLO1, SLO3 | Are SLO1 and SLO3 met under the normal load of the Specs? |
+| **Stress** | `stress.js` | ramp 1 min → **100 users** (2×) for 5 min → ramp 1 min | SLO1, SLO3 | Are the SLOs still met above the normal load? |
+| **Spike** | `spike.js` | 10 s → **200 users** (4×) for 1 min → 10 s down | p95 < 2 s, SLO3 | Does a sudden burst (all shifts starting at once) cause errors? Latency may degrade |
+| **Soak** | `soak.js` | ramp 2 min → **50 users for 1 h** → ramp 2 min | SLO1, SLO3 | Does anything degrade over time (memory, connection pool, growing tables)? |
+| **Breakpoint** | `breakpoint.js` | arrival rate from 5 to **500 reservations/s** over 10 min (up to 300 users), no think time | SLO1, SLO3, **abort on fail** | What is the capacity? The test stops when an SLO is lost and reports the rate reached. Failing is its expected result |
+
+`lib/ecodelivery.js` holds what they share: the test data, the user journey, the SLO thresholds
+and the report.
+
+## What each test does
 
 1. **Setup** (once): logs in as the admin (when security is on) and creates, through the API, one
-   company, one hub and, for each user, a courier and a bike with a full battery.
-2. **Each user** (default 50) repeats: reserve their bike (`POST /api/reservations`), cancel the
-   reservation (which makes the bike available again), wait 1 s.
-3. **Load profile**: 20 s ramp-up to 50 users, 2 min at 50 users, 10 s ramp-down.
-4. **Result**: a PASS/FAIL line per SLO on the console and every metric in
-   `results/reservation-slo-summary.json`. A missed threshold makes k6 exit with code 99.
+   company, one hub and, for each virtual user, a courier and a bike with a full battery. Each user
+   has a bike of their own, so every reservation is valid.
+2. **Each user** repeats: reserve their bike (`POST /api/reservations`), cancel the reservation
+   (which makes the bike available again) and wait 1 s (no wait in the breakpoint test, where k6
+   sets the pace).
+3. **Result**: a PASS/FAIL line per threshold on the console and every metric in
+   `results/<test>-summary.json`. A missed threshold makes k6 exit with code 99.
 
 The requests go through the frontend's Nginx (`/api` is proxied to the backend), as in production.
-The data created by the test stays in the database (names start with `Load test` / `LOAD-`).
+The data created by the tests stays in the database (names start with `Load test` / `LOAD-`).
 
-## Run it locally
+## Run them locally
 
 ```bash
 cd ProjX
@@ -31,27 +47,43 @@ docker compose up -d --build --wait db backend frontend   # with ProjX/.env (see
 cd load-tests
 k6 run -e BASE_URL=http://localhost:3000 \
        -e ADMIN_EMAIL=<ECODELIVERY_ADMIN_EMAIL> -e ADMIN_PASSWORD=<ECODELIVERY_ADMIN_PASSWORD> \
-       reservation-slo.js
+       smoke.js        # then average-load.js, stress.js, spike.js, soak.js, breakpoint.js
 ```
 
-Options (`-e NAME=value`): `VUS` (default 50), `DURATION` at full load (default `2m`),
-`SUMMARY_DIR` (default `results`). With security disabled the admin credentials are not needed.
-Quick check: `-e VUS=2 -e DURATION=10s`.
+Options (`-e NAME=value`): `VUS` (users), `DURATION` (time at full load), `SUMMARY_DIR` (default
+`results`); breakpoint: `MAX_RATE`, `MAX_VUS`, `RAMP_MINUTES`. With security disabled the admin
+credentials are not needed.
 
 ## In CI
 
-`.github/workflows/load-tests.yml` starts the application with Docker Compose on the runner and
-runs the test **every night** (03:00 UTC) and **on demand** (Actions → *Load tests (k6)* → Run
-workflow, with the number of users and the duration). The summary is kept as the `k6-results`
-artifact. It does not run on every push, because it takes about 3 minutes plus the image builds.
+`.github/workflows/load-tests.yml` starts the application with Docker Compose on the runner:
 
-## Last result (8 Dec 2026, local Docker, 50 users, 2 min)
+| When | Tests |
+|---|---|
+| Every night (03:00 UTC) | smoke, average load |
+| Every Sunday (04:00 UTC) | stress, spike |
+| On demand (Actions → *Load tests (k6)* → Run workflow) | any type, with an optional duration |
 
-| | Measured | Target |
-|---|---|---|
-| SLO1 – p95 of `POST /api/reservations` | 19.7 ms | < 500 ms |
-| SLO3 – 5xx rate | 0.00 % | < 1 % |
-| Reservations created | 100 % | > 99 % |
+The summaries are kept as the `k6-results` artifact. A missed threshold fails the job, except in the
+breakpoint test. The tests do not run on every push, because they take several minutes.
 
-13 402 requests (88 per second); reservation latency avg 10.2 ms, p99 29.4 ms, max 64 ms.
-Stopping the backend during a run makes SLO3 fail (3.7 % of 5xx) and k6 exit with code 99.
+## Last results
+
+8 Dec 2026, local Docker Compose (security on), shorter durations than the defaults for stress
+(2 min), soak (3 min) and breakpoint (5 min ramp):
+
+| Test | Load | p95 reservation | 5xx | Reservations created | Result |
+|---|---|---|---|---|---|
+| Smoke | 2 users | 72.4 ms | 0 % | 100 % | PASS |
+| Average load | 50 users, 3 min | **23.2 ms** | **0 %** | 100 % | PASS (SLO1, SLO3) |
+| Stress | 100 users, 2 min | 24.0 ms | 0 % | 100 % | PASS |
+| Spike | 200 users, 1 min | 40.3 ms | 0 % | 100 % | PASS |
+| Soak | 50 users, 3 min | 24.7 ms | 0 % | 100 % | PASS |
+| Breakpoint | up to 279 reservations/s | 6.1 ms | 0.71 % | 98.6 % | Broke at **~279 reservations/s** (~560 requests/s) |
+
+**What broke at the breakpoint:** not the application (no error in the backend log, p95 still
+6 ms) but the **Nginx proxy**: 334 requests got `502` with `connect() ... failed (99: Address not
+available)`. Nginx opens a new connection to the backend for every request, so at ~560 requests/s it
+runs out of local ports (closed connections wait in TIME_WAIT). Reusing connections would raise the
+limit: an `upstream backend { server backend:8080; keepalive 32; }` block with
+`proxy_set_header Connection "";` in `frontend/nginx.conf`.
