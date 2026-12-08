@@ -1,0 +1,118 @@
+# ECO-52: k6 load tests (ProjX/load-tests) against the whole application started with Docker
+# Compose. Nightly: smoke + average load (SLO1/SLO3). Weekly: stress + spike. On demand: any type.
+# A missed threshold fails the job, except in the breakpoint test, whose purpose is to break.
+name: Load tests (k6)
+
+on:
+  schedule:
+    - cron: '0 3 * * *'     # nightly: smoke, average-load
+    - cron: '0 4 * * 0'     # Sundays: stress, spike
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Load test type
+        type: choice
+        default: average-load
+        options: [smoke, average-load, stress, spike, soak, breakpoint]
+      duration:
+        description: Time at full load (k6 format, e.g. 3m); empty = the test's default
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    name: k6 load tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: ProjX
+    env:
+      BASE_URL: http://localhost:3000
+      ADMIN_EMAIL: admin@loadtest.local
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Choose the tests
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            tests="${{ inputs.test }}"
+          elif [ "${{ github.event.schedule }}" = "0 4 * * 0" ]; then
+            tests="stress spike"
+          else
+            tests="smoke average-load"
+          fi
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
+
+      - name: Configure the application
+        run: |
+          admin_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$admin_password"
+          echo "ADMIN_PASSWORD=$admin_password" >> "$GITHUB_ENV"
+          cat > .env <<ENV
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          FRONTEND_PORT=3000
+          ECODELIVERY_SECURITY_ENABLED=true
+          ECODELIVERY_JWT_SECRET=$(openssl rand -hex 32)
+          ECODELIVERY_ADMIN_EMAIL=$ADMIN_EMAIL
+          ECODELIVERY_ADMIN_PASSWORD=$admin_password
+          ECODELIVERY_TELEMETRY_API_KEY=$(openssl rand -hex 16)
+          ENV
+
+      - name: Start database, backend and frontend
+        run: |
+          docker compose up -d --build --wait db backend frontend
+          for i in $(seq 1 60); do
+            curl --fail --silent "$BASE_URL/api/auth/status" && exit 0
+            sleep 3
+          done
+          echo "The application did not start" >&2
+          exit 1
+
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run the load tests
+        working-directory: ProjX/load-tests
+        env:
+          DURATION: ${{ inputs.duration }}
+        run: |
+          mkdir -p results
+          failed=0
+          for test in $TESTS; do
+            echo "::group::$test"
+            args=(-e BASE_URL="$BASE_URL" -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_PASSWORD="$ADMIN_PASSWORD")
+            [ -n "$DURATION" ] && args+=(-e DURATION="$DURATION")
+            set +e
+            k6 run --no-color "${args[@]}" "$test.js"
+            code=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$test" = "breakpoint" ] && [ "$code" -eq 99 ]; then
+              echo "breakpoint: the limit was found (thresholds crossed), as expected"
+            elif [ "$code" -ne 0 ]; then
+              echo "::error::$test failed (k6 exit code $code)"
+              failed=1
+            fi
+          done
+          exit $failed
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-results
+          path: ProjX/load-tests/results/
+          if-no-files-found: ignore
+
+      - name: Application logs
+        if: failure()
+        run: docker compose logs --tail=200 backend
+
+      - name: Stop the application
+        if: always()
+        run: docker compose down -v
