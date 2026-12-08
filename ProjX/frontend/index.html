@@ -532,12 +532,12 @@
         </div>
       </section>
 
-      <!-- Painel do cliente institucional: KPIs e SLA (US07) -->
-      <section id="view-client" class="view">
+      <!-- Utilizadores (US14) -->
+      <section id="view-users" class="view">
         <header class="page-header">
           <div>
-            <h1>Painel do cliente</h1>
-            <p class="muted">Utilização, disponibilidade e desempenho de manutenção do serviço contratado.</p>
+            <h1>Utilizadores</h1>
+            <p class="muted">Contas de acesso à plataforma e respetivos papéis.</p>
           </div>
           <div class="header-actions">
             <select id="kpiCompany" class="select-sm" aria-label="Empresa"></select>
@@ -546,41 +546,30 @@
         </header>
 
         <div class="card">
-          <form id="kpiFilterForm" class="form form-inline">
-            <label class="field field-sm"><span>De</span><input type="date" id="kpiFrom"></label>
-            <label class="field field-sm"><span>Até</span><input type="date" id="kpiTo"></label>
-            <button type="submit" class="btn btn-primary">Atualizar</button>
+          <div class="card-header"><h2>Nova conta</h2></div>
+          <form id="createUserForm" class="form form-grid">
+            <label class="field"><span>Email</span><input type="email" id="userAccountEmail" autocomplete="off" required></label>
+            <label class="field"><span>Palavra-passe</span><input type="password" id="userAccountPassword" autocomplete="new-password" minlength="8" required></label>
+            <label class="field"><span>Papel</span>
+              <select id="userAccountRole" required>
+                <option value="OPERATOR">Operador</option>
+                <option value="TECHNICIAN">Técnico</option>
+                <option value="COMPANY_MANAGER">Gestor de empresa</option>
+                <option value="COURIER">Estafeta</option>
+                <option value="ADMIN">Administrador</option>
+              </select>
+            </label>
+            <label class="field hidden" id="userAccountCourierField"><span>Estafeta</span><select id="userAccountCourier"></select></label>
+            <label class="field hidden" id="userAccountCompanyField"><span>Empresa</span><select id="userAccountCompany"></select></label>
+            <div class="form-actions"><button type="submit" class="btn btn-primary">Criar conta</button></div>
           </form>
-        </div>
-        <p id="kpiStatus" class="muted" role="status"></p>
-
-        <h2>Utilização e disponibilidade</h2>
-        <div class="stats">
-          <div class="stat"><span class="stat-label">Utilização da frota</span><span class="stat-value" id="kpiUtilization">—</span><span class="muted" id="kpiUtilizationDetail"></span></div>
-          <div class="stat"><span class="stat-label">Disponibilidade agora</span><span class="stat-value" id="kpiAvailability">—</span><span class="muted" id="kpiAvailabilityDetail"></span></div>
-          <div class="stat"><span class="stat-label">Utilizações</span><span class="stat-value" id="kpiUses">—</span><span class="muted" id="kpiUsesDetail"></span></div>
-          <div class="stat"><span class="stat-label">Média por dia</span><span class="stat-value" id="kpiUsesPerDay">—</span><span class="muted" id="kpiUsesPerDayDetail"></span></div>
-        </div>
-
-        <h2>Manutenção (frota partilhada)</h2>
-        <div class="stats">
-          <div class="stat"><span class="stat-label">Cumprimento de SLA</span><span class="stat-value" id="kpiSla">—</span><span class="muted" id="kpiSlaDetail"></span></div>
-          <div class="stat"><span class="stat-label">Tempo médio de reparação</span><span class="stat-value" id="kpiRepair">—</span><span class="muted" id="kpiRepairDetail"></span></div>
-        </div>
-
-        <h2>Qualidade do serviço</h2>
-        <p class="muted">Desde o arranque da plataforma; os percentis (p95) referem-se à última hora.</p>
-        <div class="stats">
-          <div class="stat"><span class="stat-label">Latência da API (p95)</span><span class="stat-value" id="kpiLatency">—</span><span class="muted" id="kpiLatencyDetail"></span></div>
-          <div class="stat"><span class="stat-label">Taxa de erro da API</span><span class="stat-value" id="kpiErrorRate">—</span><span class="muted" id="kpiErrorRateDetail"></span></div>
-          <div class="stat"><span class="stat-label">Atraso da telemetria (p95)</span><span class="stat-value" id="kpiLag">—</span><span class="muted" id="kpiLagDetail"></span></div>
         </div>
 
         <div class="card">
-          <div class="card-header"><h2>Utilizações por dia</h2></div>
+          <div class="card-header"><h2>Contas</h2></div>
           <table class="table">
-            <thead><tr><th>Dia</th><th>Utilizações</th></tr></thead>
-            <tbody id="kpiPerDayBody"></tbody>
+            <thead><tr><th>Email</th><th>Papel</th><th>Ligação</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="usersTableBody"></tbody>
           </table>
         </div>
       </section>

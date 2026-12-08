@@ -234,6 +234,13 @@ function enterApp() {
   $('userRole').textContent = ROLE_LABEL[session.role];
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
+  applyRole();
+
+  clearTimeout(expiryTimer);
+  if (user.secured) {
+    const ms = new Date(user.expiresAt) - new Date();
+    expiryTimer = setTimeout(() => logout('A sessão expirou. Volte a entrar.'), Math.max(ms, 0));
+  }
 
   if (!appInitialised) {
     setupNavigation();
@@ -314,7 +321,7 @@ function showView(name) {
   if (location.hash !== `#${name}`) location.hash = name;
   clearInterval(telemetryTimer);
   telemetryTimer = null;
-  if (name === 'overview' && !$('appView').classList.contains('hidden')) {
+  if (name === 'overview' && can('dashboard') && !$('appView').classList.contains('hidden')) {
     loadTelemetryAlerts();
     telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
   }
@@ -349,6 +356,11 @@ async function api(path, options = {}) {
     err.status = res.status;
     throw err;
   }
+  return res;
+}
+
+async function api(path, options = {}) {
+  const res = await apiFetch(path, options);
   return res.status === 204 ? null : res.json();
 }
 
@@ -406,6 +418,7 @@ async function safeLoad(fn, label) {
 
 // ================= Hubs =================
 function loadHubs() {
+  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => {
     state.hubs = await api('/hubs');
     renderHubs();
@@ -549,10 +562,12 @@ const hubName = (id) => state.hubs.find(h => h.id === id)?.name || (id ? `Hub #$
 
 // ================= Bikes =================
 function loadBikes() {
+  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => { state.bikes = await api('/bikes'); }, 'e-bikes');
 }
 
 function loadBookableBikes() {
+  if (!can('fleet')) return Promise.resolve();
   return api('/bikes?status=AVAILABLE').then(bikes => { state.bookableBikes = bikes; })
     .catch(err => {
       console.error('Erro a carregar e-bikes disponíveis:', err);
@@ -661,6 +676,7 @@ const PRIORITY_LABEL = { HIGH: 'Alta', MEDIUM: 'Média', LOW: 'Baixa' };
 // With a technician filled in, the backend returns that technician's queue (most urgent SLA first).
 // "Only overdue" shows the open tickets past their SLA deadline (US03).
 function loadTickets() {
+  if (!can('tickets')) return Promise.resolve();
   return safeLoad(async () => {
     const technician = $('ticketTechnicianFilter').value.trim();
     let tickets;
@@ -732,6 +748,7 @@ function renderTicketBikeSelect() {
 
 // ================= Logs =================
 function loadLogs() {
+  if (!can('logs')) return Promise.resolve();
   return safeLoad(async () => {
     const type = $('logTypeFilter').value;
     state.logs = await api(type ? `/inventory/logs?type=${type}` : '/inventory/logs');
@@ -1103,6 +1120,7 @@ function technicianName() {
 }
 
 async function renderTechnician() {
+  if (!can('tickets')) return;
   const tbody = $('technicianTableBody');
   const name = technicianName();
   if (!name) return setEmpty(tbody, 5, 'Indique o seu nome para ver as tarefas.');
@@ -1153,7 +1171,7 @@ function askCompletion() {
 }
 
 function setupTechnician() {
-  $('technicianName').value = localStorage.getItem('technicianName') || '';
+  if (session?.role !== 'TECHNICIAN') $('technicianName').value = localStorage.getItem('technicianName') || '';
   $('technicianName').addEventListener('change', () => {
     localStorage.setItem('technicianName', technicianName());
     renderTechnician();
@@ -1363,10 +1381,22 @@ async function loadHubBikes(hubId, name) {
 
 // ================= Couriers & companies =================
 function loadCouriers() {
-  return safeLoad(async () => { state.couriers = await api('/couriers'); }, 'estafetas');
+  if (!can('couriers')) return Promise.resolve();
+  return safeLoad(async () => {
+    // A courier may only read their own profile.
+    state.couriers = session.role === 'COURIER'
+      ? [await api(`/couriers/${encodeURIComponent(session.courierId)}`)]
+      : await api('/couriers');
+  }, 'estafetas');
 }
 
 function loadCompanies() {
+  if (!can('companies')) return Promise.resolve();
+  if (session.role === 'COMPANY_MANAGER') {
+    // Managers cannot list companies; they only manage the one linked to their account.
+    state.companies = [{ id: session.companyId, name: 'A minha empresa' }];
+    return Promise.resolve();
+  }
   return safeLoad(async () => { state.companies = await api('/companies'); }, 'empresas');
 }
 
@@ -1404,9 +1434,83 @@ function renderCouriers() {
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
       <td class="actions">
         <button class="btn btn-sm" data-company-policy="${c.id}">Política</button>
-        <button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>
+        ${session?.role === 'ADMIN' ? `<button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>` : ''}
       </td>
     </tr>`).join('');
+}
+
+// ================= User accounts (US14, admin only) =================
+function loadUsers() {
+  if (!can('users') || !session.secured) { state.users = []; return Promise.resolve(); }
+  return safeLoad(async () => { state.users = await api('/admin/users'); }, 'utilizadores');
+}
+
+function renderUsers() {
+  fillSelect('userAccountCourier', state.couriers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  fillSelect('userAccountCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  const tbody = $('usersTableBody');
+  if (!session?.secured) return setEmpty(tbody, 5, 'A autenticação está desativada neste ambiente.');
+  if (!state.users.length) return setEmpty(tbody, 5, 'Sem contas.');
+  tbody.innerHTML = state.users.map(u => {
+    const link = u.courierId ? `Estafeta: ${esc(courierName(u.courierId))}`
+      : u.companyId ? `Empresa: ${esc(companyName(u.companyId))}` : '—';
+    const self = u.email === session.email;
+    return `
+      <tr>
+        <td><strong>${esc(u.email)}</strong><div class="sub">#${u.id}</div></td>
+        <td>${esc(ROLE_LABEL[u.role] || u.role)}</td>
+        <td>${link}</td>
+        <td><span class="badge ${u.enabled ? 'badge-success' : 'badge-danger'}">${u.enabled ? 'Ativa' : 'Desativada'}</span></td>
+        <td class="actions">
+          <button class="btn btn-sm" data-user-password="${u.id}">Repor palavra-passe</button>
+          ${self ? '' : `<button class="btn btn-sm ${u.enabled ? 'btn-danger' : ''}" data-user-toggle="${u.id}" data-enabled="${u.enabled}">${u.enabled ? 'Desativar' : 'Ativar'}</button>`}
+        </td>
+      </tr>`;
+  }).join('');
+}
+
+function setupUsers() {
+  const syncLinkFields = () => {
+    const role = $('userAccountRole').value;
+    $('userAccountCourierField').classList.toggle('hidden', role !== 'COURIER');
+    $('userAccountCompanyField').classList.toggle('hidden', role !== 'COMPANY_MANAGER');
+  };
+  $('userAccountRole').addEventListener('change', syncLinkFields);
+  $('createUserForm').addEventListener('reset', () => setTimeout(syncLinkFields));
+  syncLinkFields();
+
+  handleForm('createUserForm', async () => {
+    const role = $('userAccountRole').value;
+    const payload = {
+      email: $('userAccountEmail').value.trim(),
+      password: $('userAccountPassword').value,
+      role,
+      courierId: role === 'COURIER' ? integerOrNull($('userAccountCourier').value) : null,
+      companyId: role === 'COMPANY_MANAGER' ? integerOrNull($('userAccountCompany').value) : null
+    };
+    await api('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+    toast('Conta criada.', 'success');
+  });
+
+  $('usersTableBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    let body;
+    if (btn.dataset.userToggle) {
+      body = { enabled: btn.dataset.enabled !== 'true' };
+    } else if (btn.dataset.userPassword) {
+      const password = await askText('Repor palavra-passe', 'Nova palavra-passe');
+      if (!password) return;
+      body = { password };
+    } else {
+      return;
+    }
+    const id = btn.dataset.userToggle || btn.dataset.userPassword;
+    runAction(async () => {
+      await api(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      toast('Conta atualizada.', 'success');
+    });
+  });
 }
 
 // ================= History (US 12) =================
