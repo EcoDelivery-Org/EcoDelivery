@@ -17,6 +17,8 @@ public interface CourierRepository extends JpaRepository<Courier, Long> {
 
     boolean existsByEmailIgnoreCase(String email);
 
+    Optional<Courier> findFirstByEmailIgnoreCase(String email);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Courier c where c.id = :id")
     Optional<Courier> lockById(@Param("id") Long id);

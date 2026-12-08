@@ -11,6 +11,9 @@ public final class SecurityDtos {
     private SecurityDtos() {
     }
 
+    public record AuthStatusResponse(boolean securityEnabled) {
+    }
+
     public record LoginRequest(@Email @NotBlank String email, @NotBlank String password) {
     }
 
