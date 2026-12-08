@@ -71,9 +71,12 @@ public class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "OPERATOR")
                     .requestMatchers("/api/companies/*/policy/**", "/api/companies/*/dashboard")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
+                    // ECO-50: the backoffice reads the company's couriers and vehicle types
+                    .requestMatchers(HttpMethod.GET, "/api/companies/*/couriers", "/api/companies/*/vehicle-types")
+                        .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers("/api/companies/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*/history/**")
-                        .hasAnyRole("ADMIN", "COURIER")
+                        .hasAnyRole("ADMIN", "COURIER", "COMPANY_MANAGER")
                     .requestMatchers(HttpMethod.GET, "/api/couriers")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*")

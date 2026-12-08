@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.dashboard;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -8,11 +9,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse;
 import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse.Availability;
+import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse.Costs;
 import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse.DailyUses;
 import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse.Maintenance;
 import pt.ua.tqs.ecodelivery.dto.CompanyDashboardResponse.Usage;
@@ -22,11 +25,15 @@ import pt.ua.tqs.ecodelivery.model.Bike;
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
 import pt.ua.tqs.ecodelivery.model.Company;
 import pt.ua.tqs.ecodelivery.model.MaintenanceTicket;
+import pt.ua.tqs.ecodelivery.model.Payment;
+import pt.ua.tqs.ecodelivery.model.PaymentStatus;
+import pt.ua.tqs.ecodelivery.model.PaymentType;
 import pt.ua.tqs.ecodelivery.model.Reservation;
 import pt.ua.tqs.ecodelivery.observability.ServiceMetrics;
 import pt.ua.tqs.ecodelivery.repository.BikeRepository;
 import pt.ua.tqs.ecodelivery.repository.CompanyRepository;
 import pt.ua.tqs.ecodelivery.repository.MaintenanceTicketRepository;
+import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 import pt.ua.tqs.ecodelivery.repository.ReservationRepository;
 
 /**
@@ -44,16 +51,18 @@ public class CompanyDashboardService {
     private final BikeRepository bikes;
     private final ReservationRepository reservations;
     private final MaintenanceTicketRepository tickets;
+    private final PaymentRepository payments;
     private final ServiceMetrics serviceMetrics;
     private final Clock clock;
 
     public CompanyDashboardService(CompanyRepository companies, BikeRepository bikes,
                                    ReservationRepository reservations, MaintenanceTicketRepository tickets,
-                                   ServiceMetrics serviceMetrics, Clock clock) {
+                                   PaymentRepository payments, ServiceMetrics serviceMetrics, Clock clock) {
         this.companies = companies;
         this.bikes = bikes;
         this.reservations = reservations;
         this.tickets = tickets;
+        this.payments = payments;
         this.serviceMetrics = serviceMetrics;
         this.clock = clock;
     }
@@ -93,6 +102,7 @@ public class CompanyDashboardService {
                 availability(fleet),
                 usage(sessions, first, days),
                 maintenance(tickets.findClosedOrDueBetween(start, end), start, end, now),
+                costs(payments.findCompanyPayments(company.getId(), start, end)),
                 serviceMetrics.snapshot());
     }
 
@@ -151,6 +161,20 @@ public class CompanyDashboardService {
                 .filter(t -> t.getClosedAt() == null || t.getClosedAt().isAfter(t.getSlaDeadline()))
                 .count();
         return new Maintenance(repaired.size(), averageRepairHours, met, breached, ratio(met, (double) met + breached));
+    }
+
+    /** DEC-46: usage fees and penalties, whether paid or failed; the failed ones are still owed. */
+    private static Costs costs(List<Payment> found) {
+        BigDecimal usageFees = sum(found, p -> p.getType() == PaymentType.USAGE);
+        BigDecimal penalties = sum(found, p -> p.getType() == PaymentType.OVERTIME);
+        BigDecimal owed = sum(found, p -> (p.getType() == PaymentType.USAGE || p.getType() == PaymentType.OVERTIME)
+                && p.getStatus() == PaymentStatus.FAILED);
+        return new Costs(usageFees, penalties, usageFees.add(penalties), owed);
+    }
+
+    private static BigDecimal sum(List<Payment> found, Predicate<Payment> filter) {
+        return found.stream().filter(filter).map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
     }
 
     /** Whether {@code time} falls in the period; the end counts, as it may be this very instant. */

@@ -15,6 +15,7 @@ import pt.ua.tqs.ecodelivery.dto.PaymentResponse;
 import pt.ua.tqs.ecodelivery.dto.ReservationResponse;
 import pt.ua.tqs.ecodelivery.dto.TripResponse;
 import pt.ua.tqs.ecodelivery.exception.ResourceNotFoundException;
+import pt.ua.tqs.ecodelivery.model.Courier;
 import pt.ua.tqs.ecodelivery.model.Payment;
 import pt.ua.tqs.ecodelivery.model.PaymentType;
 import pt.ua.tqs.ecodelivery.model.Reservation;
@@ -24,6 +25,7 @@ import pt.ua.tqs.ecodelivery.policy.PolicyService;
 import pt.ua.tqs.ecodelivery.repository.CourierRepository;
 import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 import pt.ua.tqs.ecodelivery.repository.ReservationRepository;
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 
 /** US 12: a courier's usage history, i.e. his trips with their itemized charges, and what he owes. */
 @Service
@@ -56,8 +58,9 @@ public class HistoryService {
      */
     @Transactional(readOnly = true)
     public HistoryResponse getHistory(Long courierId, LocalDate from, LocalDate to) {
-        courierRepository.findById(courierId)
+        Courier courier = courierRepository.findById(courierId)
                 .orElseThrow(() -> new ResourceNotFoundException("Courier " + courierId + " not found"));
+        AuthenticatedUser.requireCourier(courier);   // DEC-43: a manager, only his company's couriers
 
         LocalDate today = LocalDate.now(clock);
         LocalDate oldest = today.minus(RETENTION);
