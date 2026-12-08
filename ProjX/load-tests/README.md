@@ -20,7 +20,7 @@ SLO2 (telemetry processed in under 5 s) is verified by an integration test, as t
 | **Stress** | `stress.js` | ramp 1 min → **100 users** (2×) for 5 min → ramp 1 min | SLO1, SLO3 | Are the SLOs still met above the normal load? |
 | **Spike** | `spike.js` | 10 s → **200 users** (4×) for 1 min → 10 s down | p95 < 2 s, SLO3 | Does a sudden burst (all shifts starting at once) cause errors? Latency may degrade |
 | **Soak** | `soak.js` | ramp 2 min → **50 users for 1 h** → ramp 2 min | SLO1, SLO3 | Does anything degrade over time (memory, connection pool, growing tables)? |
-| **Breakpoint** | `breakpoint.js` | arrival rate from 5 to **500 reservations/s** over 10 min (up to 300 users), no think time | SLO1, SLO3, **abort on fail** | What is the capacity? The test stops when an SLO is lost and reports the rate reached. Failing is its expected result |
+| **Breakpoint** | `breakpoint.js` | arrival rate from 5 to **1500 reservations/s** over 10 min (up to 600 users), no think time | SLO1, SLO3, **abort on fail** | What is the capacity? The test stops when an SLO is lost and reports the rate reached. Failing is its expected result |
 
 `lib/ecodelivery.js` holds what they share: the test data, the user journey, the SLO thresholds
 and the report.
@@ -79,11 +79,19 @@ breakpoint test. The tests do not run on every push, because they take several m
 | Stress | 100 users, 2 min | 24.0 ms | 0 % | 100 % | PASS |
 | Spike | 200 users, 1 min | 40.3 ms | 0 % | 100 % | PASS |
 | Soak | 50 users, 3 min | 24.7 ms | 0 % | 100 % | PASS |
-| Breakpoint | up to 279 reservations/s | 6.1 ms | 0.71 % | 98.6 % | Broke at **~279 reservations/s** (~560 requests/s) |
+| Breakpoint, before the Nginx fix | up to 279 reservations/s | 6.1 ms | 0.71 % | 98.6 % | Broke at **~279 reservations/s** (~560 requests/s) |
+| Breakpoint, after the Nginx fix | up to 810 reservations/s | 509 ms | 0 % | 100 % | Broke at **~810 reservations/s** (SLO1) |
 
-**What broke at the breakpoint:** not the application (no error in the backend log, p95 still
-6 ms) but the **Nginx proxy**: 334 requests got `502` with `connect() ... failed (99: Address not
-available)`. Nginx opens a new connection to the backend for every request, so at ~560 requests/s it
-runs out of local ports (closed connections wait in TIME_WAIT). Reusing connections would raise the
-limit: an `upstream backend { server backend:8080; keepalive 32; }` block with
-`proxy_set_header Connection "";` in `frontend/nginx.conf`.
+**What the breakpoint test found:**
+
+1. **First limit, in the Nginx proxy.** The backend logged no errors and stayed at a p95 of 6 ms, but
+   334 requests got `502` with `connect() ... failed (99: Address not available)`: Nginx opened a new
+   connection to the backend for every request and, at ~560 requests/s, ran out of local ports
+   (closed connections wait in TIME_WAIT). **Fixed** in `frontend/nginx.conf`: an `upstream` block
+   with `keepalive 64` and `Connection` set only for upgrade requests, so connections are reused.
+2. **Second limit, in the application.** With the fix, 500 reservations/s pass with no errors (p95
+   11 ms). The test now breaks at ~810 reservations/s requested, when the p95 reaches 509 ms (still
+   0 % of errors): the backend and the database are saturated, and k6 ran out of free users (2 389
+   iterations dropped). The default ceiling was raised to 1500/s with 600 users to keep finding it.
+
+That is more than 15 times the normal load of the Specs (50 users make ~45 reservations/s).

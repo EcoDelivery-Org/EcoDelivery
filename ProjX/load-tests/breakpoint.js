@@ -5,8 +5,8 @@ import exec from 'k6/execution';
 import { Gauge } from 'k6/metrics';
 import { COMMON_OPTIONS, createTestData, reserveAndCancel, summary } from './lib/ecodelivery.js';
 
-const MAX_RATE = parseInt(__ENV.MAX_RATE || '500', 10);       // reservations per second at the end
-const MAX_VUS = parseInt(__ENV.MAX_VUS || '300', 10);
+const MAX_RATE = parseInt(__ENV.MAX_RATE || '1500', 10);       // reservations per second at the end
+const MAX_VUS = parseInt(__ENV.MAX_VUS || '600', 10);
 const RAMP_MINUTES = parseFloat(__ENV.RAMP_MINUTES || '10');
 const START_RATE = 5;
 
