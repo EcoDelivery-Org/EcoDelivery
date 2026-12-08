@@ -1,0 +1,86 @@
+# ECO-52: k6 load test validating SLO1 and SLO3 (Product Specs, Table 4) against the whole
+# application started with Docker Compose. Runs nightly and on demand; a missed SLO fails the job.
+name: Load tests (k6)
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: Concurrent users
+        default: '50'
+      duration:
+        description: Duration at full load (k6 format, e.g. 2m)
+        default: '2m'
+
+permissions:
+  contents: read
+
+jobs:
+  slo:
+    name: SLO1 / SLO3 with k6
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ProjX
+    env:
+      BASE_URL: http://localhost:3000
+      ADMIN_EMAIL: admin@loadtest.local
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure the application
+        run: |
+          admin_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$admin_password"
+          echo "ADMIN_PASSWORD=$admin_password" >> "$GITHUB_ENV"
+          cat > .env <<ENV
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          FRONTEND_PORT=3000
+          ECODELIVERY_SECURITY_ENABLED=true
+          ECODELIVERY_JWT_SECRET=$(openssl rand -hex 32)
+          ECODELIVERY_ADMIN_EMAIL=$ADMIN_EMAIL
+          ECODELIVERY_ADMIN_PASSWORD=$admin_password
+          ECODELIVERY_TELEMETRY_API_KEY=$(openssl rand -hex 16)
+          ENV
+
+      - name: Start database, backend and frontend
+        run: |
+          docker compose up -d --build --wait db backend frontend
+          for i in $(seq 1 60); do
+            curl --fail --silent "$BASE_URL/api/auth/status" && exit 0
+            sleep 3
+          done
+          echo "The application did not start" >&2
+          exit 1
+
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1
+
+      - name: Run the load test
+        working-directory: ProjX/load-tests
+        run: |
+          mkdir -p results
+          k6 run --no-color \
+            -e BASE_URL="$BASE_URL" -e ADMIN_EMAIL="$ADMIN_EMAIL" -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+            -e VUS="${{ inputs.vus || '50' }}" -e DURATION="${{ inputs.duration || '2m' }}" \
+            reservation-slo.js
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-results
+          path: ProjX/load-tests/results/
+          if-no-files-found: ignore
+
+      - name: Application logs
+        if: failure()
+        run: docker compose logs --tail=200 backend
+
+      - name: Stop the application
+        if: always()
+        run: docker compose down -v
