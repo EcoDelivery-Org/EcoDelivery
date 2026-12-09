@@ -54,14 +54,13 @@ jobs:
           code=$(curl -s -o xray-response.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"             -F info=@xray-info.json -F results=@xray-cucumber.json             https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
           echo "Xray import: HTTP $code"; cat xray-response.json; echo
           if [ "$code" != "200" ]; then
-            # Diagnostics: retry variants of the report to find what Xray rejects (these may create extra issues)
-            try() {
-              c=$(curl -s -o variant.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"                 -F info=@xray-info.json -F results=@"$2" https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
-              echo "variant [$1]: HTTP $c $(cat variant.json)"
+            # Diagnostics: the GraphQL API reports why Jira/Xray refuses to create issues (may create probe issues)
+            gql() {
+              jq -n --arg q "$2" --arg k "$JIRA_PROJECT_KEY"                 '{query: $q, variables: {j: {fields: {summary: "Xray probe", project: {key: $k}}}}}' > gql.json
+              echo "graphql [$1]: $(curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json'                 -d @gql.json https://xray.cloud.getxray.app/api/v2/graphql)"
             }
-            # a hand-written minimal report: if this is also rejected, the problem is on the Jira/Xray side
-            printf '%s' '[{"keyword":"Feature","name":"Xray probe","line":1,"id":"xray-probe","uri":"features/probe.feature","description":"","elements":[{"id":"xray-probe;probe","keyword":"Scenario","line":3,"name":"Probe","description":"","type":"scenario","steps":[{"keyword":"Given ","name":"a step","line":4,"match":{"location":"probe.step()"},"result":{"status":"passed","duration":1000000}}]}]}]' > v-probe.json
-            try "minimal hand-written report" v-probe.json
+            gql "createTest" 'mutation($j: JSON!) { createTest(testType: {name: "Generic"}, unstructured: "probe", jira: $j) { test { issueId jira(fields: ["key"]) } warnings } }'
+            gql "createTestExecution" 'mutation($j: JSON!) { createTestExecution(jira: $j) { testExecution { issueId jira(fields: ["key"]) } warnings } }'
             exit 1
           fi
 
