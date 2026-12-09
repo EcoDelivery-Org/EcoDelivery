@@ -54,18 +54,11 @@ jobs:
           code=$(curl -s -o xray-response.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"             -F info=@xray-info.json -F results=@xray-cucumber.json             https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
           echo "Xray import: HTTP $code"; cat xray-response.json; echo
           if [ "$code" != "200" ]; then
-            # Diagnostics (may create probe issues): can Xray create a Cucumber Test, and does the import accept an existing one?
-            Q='mutation($j: JSON!, $g: String!) { createTest(testType: {name: "Cucumber"}, gherkin: $g, jira: $j) { test { issueId jira(fields: ["key"]) } warnings } }'
-            jq -n --arg q "$Q" --arg k "$JIRA_PROJECT_KEY" \
-              '{query: $q, variables: {g: "Feature: probe\n  Scenario: probe\n    Given a step", j: {fields: {summary: "Xray probe (cucumber)", project: {key: $k}}}}}' > gql.json
-            curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @gql.json               https://xray.cloud.getxray.app/api/v2/graphql > gql-response.json
-            echo "graphql [createTest cucumber]: $(cat gql-response.json)"
-            KEY=$(jq -r '.data.createTest.test.jira.key // empty' gql-response.json)
-            if [ -n "$KEY" ]; then
-              printf '%s' '[{"keyword":"Feature","name":"Xray probe","line":1,"id":"xray-probe","uri":"features/probe.feature","description":"","elements":[{"id":"xray-probe;probe","keyword":"Scenario","line":3,"name":"probe","description":"","type":"scenario","tags":[{"name":"@TEST_'"$KEY"'"}],"steps":[{"keyword":"Given ","name":"a step","line":4,"match":{"location":"probe.step()"},"result":{"status":"passed","duration":1000000}}]}]}]' > v-probe.json
-              c=$(curl -s -o variant.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"                 -F info=@xray-info.json -F results=@v-probe.json https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
-              echo "import with existing test $KEY: HTTP $c $(cat variant.json)"
-            fi
+            # Diagnostics: does the Xray JSON REST import work with an existing test (ECO-74, a probe Test)?
+            printf '%s' '{"info":{"project":"ECO","summary":"Xray JSON probe"},"tests":[{"testKey":"ECO-74","status":"PASSED"}]}' > x-probe.json
+            c=$(curl -s -o variant.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+              -d @x-probe.json https://xray.cloud.getxray.app/api/v2/import/execution)
+            echo "xray json import with ECO-74: HTTP $c $(cat variant.json)"
             exit 1
           fi
 
