@@ -59,14 +59,9 @@ jobs:
               c=$(curl -s -o variant.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"                 -F info=@xray-info.json -F results=@"$2" https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
               echo "variant [$1]: HTTP $c $(cat variant.json)"
             }
-            jq 'map(del(.tags) | .elements |= map(del(.tags)))' xray-cucumber.json > v-notags.json
-            jq '[.[] | select(.name == "Vehicle usage end and return")] | map(del(.tags) | .elements |= map(del(.tags)))' xray-cucumber.json > v-one-notags.json
-            jq '[.[] | select(.name == "Vehicle usage end and return")]' xray-cucumber.json > v-one.json
-            jq 'map(.elements |= map(select(.type == "scenario")))' xray-cucumber.json > v-noback.json
-            try "all features, no tags" v-notags.json
-            try "one feature, no tags" v-one-notags.json
-            try "one feature, with tags" v-one.json
-            try "no background elements" v-noback.json
+            # a hand-written minimal report: if this is also rejected, the problem is on the Jira/Xray side
+            printf '%s' '[{"keyword":"Feature","name":"Xray probe","line":1,"id":"xray-probe","uri":"features/probe.feature","description":"","elements":[{"id":"xray-probe;probe","keyword":"Scenario","line":3,"name":"Probe","description":"","type":"scenario","steps":[{"keyword":"Given ","name":"a step","line":4,"match":{"location":"probe.step()"},"result":{"status":"passed","duration":1000000}}]}]}]' > v-probe.json
+            try "minimal hand-written report" v-probe.json
             exit 1
           fi
 
