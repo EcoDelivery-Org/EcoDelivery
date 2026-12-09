@@ -14,12 +14,16 @@ The BDD features live in `ProjX/backend/src/test/resources/features/` and run wi
 ## Traceability to Xray
 
 Every run writes `target/cucumber-reports/cucumber.json` (see `junit-platform.properties`).
-The CI job `Backend CI` imports it into Xray Cloud (`/api/v2/import/execution/cucumber`) and creates a
-Test Execution. It needs the repository secrets `XRAY_CLIENT_ID` and `XRAY_CLIENT_SECRET`; without them the step is skipped.
+The CI step `Report Cucumber results to Xray` runs `ProjX/scripts/xray_report.py`, which
 
-To tie a scenario to Jira issues, add Xray tags above it (or above the `Feature:` for all scenarios):
+1. creates (once, found again by summary on later runs) one Xray Test of type Cucumber per scenario, named
+   `<Feature>: <Scenario>` (a Scenario Outline is one Test), linked to the story named by its `@REQ_ECO-<n>` tag;
+2. creates one Test Execution, `Cucumber run #<n> (<commit>)`, with the PASSED/FAILED result of every Test.
 
-* `@REQ_ECO-<n>` - the user story / requirement the scenario covers (gives requirement coverage);
-* `@TEST_ECO-<n>` - an existing Xray Test; without it, the first import creates the Test.
+It needs the repository secrets `XRAY_CLIENT_ID` and `XRAY_CLIENT_SECRET` (Xray API Key, scope *Standard*);
+without them the step is skipped, and an Xray error never fails the build.
 
-Manual import: `mvn test` then POST the JSON to Xray with a token from `/api/v2/authenticate`.
+Xray's own Cucumber import (`/import/execution/cucumber`) is **not** used: in the team-managed Jira space it
+always answers "There are no valid tests imported", even for an existing Test, while the GraphQL API and the
+Xray JSON import work. Run the conversion without network with
+`python ProjX/scripts/xray_report.py target/cucumber-reports/cucumber.json --dry-run`.
