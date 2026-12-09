@@ -40,13 +40,16 @@ jobs:
       # Xray: import the Cucumber results (cucumber.json) as a Test Execution; skipped when the secrets are not set
       - name: Import Cucumber results into Xray
         if: always() && env.XRAY_CLIENT_ID != ''
+        continue-on-error: true      # an Xray outage or bad key must not block the build
         env:
           JIRA_PROJECT_KEY: ECO
         run: |
-          TOKEN=$(curl -sf -H 'Content-Type: application/json'             -d "{\"client_id\":\"$XRAY_CLIENT_ID\",\"client_secret\":\"$XRAY_CLIENT_SECRET\"}"             https://xray.cloud.getxray.app/api/v2/authenticate | tr -d '"')
-          for report in target/cucumber-reports/cucumber.json; do
-            curl -sf -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN"               --data @"$report"               "https://xray.cloud.getxray.app/api/v2/import/execution/cucumber?projectKey=$JIRA_PROJECT_KEY"
-          done
+          code=$(curl -s -o auth.json -w '%{http_code}' -H 'Content-Type: application/json'             -d "{\"client_id\":\"$XRAY_CLIENT_ID\",\"client_secret\":\"$XRAY_CLIENT_SECRET\"}"             https://xray.cloud.getxray.app/api/v2/authenticate)
+          if [ "$code" != "200" ]; then echo "Xray authentication failed (HTTP $code): $(cat auth.json)"; exit 1; fi
+          TOKEN=$(tr -d '"' < auth.json)
+          code=$(curl -s -o xray-response.json -w '%{http_code}' -H 'Content-Type: application/json'             -H "Authorization: Bearer $TOKEN" --data @target/cucumber-reports/cucumber.json             "https://xray.cloud.getxray.app/api/v2/import/execution/cucumber?projectKey=$JIRA_PROJECT_KEY")
+          echo "Xray import: HTTP $code"; cat xray-response.json; echo
+          [ "$code" = "200" ]
 
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
