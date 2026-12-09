@@ -1,3 +1,4 @@
+@REQ_ECO-18
 Feature: Vehicle lifecycle and availability management
   As a fleet operator
   I want to manage vehicle operational states

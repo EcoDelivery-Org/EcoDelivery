@@ -9,6 +9,9 @@ jobs:
   build:
     name: Build, test and analyse (backend)
     runs-on: ubuntu-latest
+    env:
+      XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
+      XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
     defaults:
       run:
         working-directory: ProjX/backend
@@ -33,6 +36,17 @@ jobs:
       # Every push and PR: compile, unit tests (Surefire), integration tests (Failsafe), JaCoCo report
       - name: Build and test
         run: mvn -B verify
+
+      # Xray: import the Cucumber results (cucumber.json) as a Test Execution; skipped when the secrets are not set
+      - name: Import Cucumber results into Xray
+        if: always() && env.XRAY_CLIENT_ID != ''
+        env:
+          JIRA_PROJECT_KEY: ECO
+        run: |
+          TOKEN=$(curl -sf -H 'Content-Type: application/json'             -d "{\"client_id\":\"$XRAY_CLIENT_ID\",\"client_secret\":\"$XRAY_CLIENT_SECRET\"}"             https://xray.cloud.getxray.app/api/v2/authenticate | tr -d '"')
+          for report in target/cucumber-reports/cucumber.json; do
+            curl -sf -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN"               --data @"$report"               "https://xray.cloud.getxray.app/api/v2/import/execution/cucumber?projectKey=$JIRA_PROJECT_KEY"
+          done
 
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
