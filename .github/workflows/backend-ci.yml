@@ -53,7 +53,22 @@ jobs:
           printf '{"fields":{"project":{"key":"%s"},"summary":"Cucumber run #%s (%s)","issuetype":{"name":"Test Execution"}}}'             "$JIRA_PROJECT_KEY" "$GITHUB_RUN_NUMBER" "${GITHUB_SHA::7}" > xray-info.json
           code=$(curl -s -o xray-response.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"             -F info=@xray-info.json -F results=@xray-cucumber.json             https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
           echo "Xray import: HTTP $code"; cat xray-response.json; echo
-          [ "$code" = "200" ]
+          if [ "$code" != "200" ]; then
+            # Diagnostics: retry variants of the report to find what Xray rejects (these may create extra issues)
+            try() {
+              c=$(curl -s -o variant.json -w '%{http_code}' -H "Authorization: Bearer $TOKEN"                 -F info=@xray-info.json -F results=@"$2" https://xray.cloud.getxray.app/api/v2/import/execution/cucumber/multipart)
+              echo "variant [$1]: HTTP $c $(cat variant.json)"
+            }
+            jq 'map(del(.tags) | .elements |= map(del(.tags)))' xray-cucumber.json > v-notags.json
+            jq '[.[] | select(.name == "Vehicle usage end and return")] | map(del(.tags) | .elements |= map(del(.tags)))' xray-cucumber.json > v-one-notags.json
+            jq '[.[] | select(.name == "Vehicle usage end and return")]' xray-cucumber.json > v-one.json
+            jq 'map(.elements |= map(select(.type == "scenario")))' xray-cucumber.json > v-noback.json
+            try "all features, no tags" v-notags.json
+            try "one feature, no tags" v-one-notags.json
+            try "one feature, with tags" v-one.json
+            try "no background elements" v-noback.json
+            exit 1
+          fi
 
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
