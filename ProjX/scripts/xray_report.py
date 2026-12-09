@@ -5,7 +5,7 @@ Why not Xray's own Cucumber import: in this team-managed Jira space it answers "
 imported", even for an existing Test. The GraphQL API and the Xray JSON import do work, so this script
 
   1. groups the scenarios of the report (one Test per scenario; a Scenario Outline is one Test),
-  2. finds the Tests that already exist (by summary) or creates them (type Cucumber) through GraphQL,
+  2. finds the Tests that already exist (by summary; duplicates are deleted, the oldest is kept) or creates them (type Cucumber) through GraphQL,
      linking each new Test to the stories named by its @REQ_<key> tags (requirement coverage),
   3. creates one Test Execution with the PASSED/FAILED result of every Test (Xray JSON import).
 
@@ -83,17 +83,30 @@ def graphql(token, query, variables):
 
 
 def existing_tests(token, project):
-    """summary -> key of the Tests of the project."""
+    """summary -> [(key, issueId)] of the Tests of the project, the oldest (lowest key) first."""
     query = """query($jql: String!, $start: Int!) { getTests(jql: $jql, limit: 100, start: $start) {
-        total results { jira(fields: ["key", "summary"]) } } }"""
+        total results { issueId jira(fields: ["key", "summary"]) } } }"""
     found, start = {}, 0
     while True:
         page = graphql(token, query, {"jql": f"project = {project} AND issuetype = Test", "start": start})["getTests"]
         for test in page["results"]:
-            found[test["jira"]["summary"]] = test["jira"]["key"]
+            found.setdefault(test["jira"]["summary"], []).append((test["jira"]["key"], test["issueId"]))
         start += 100
         if start >= page["total"]:
-            return found
+            break
+    for tests in found.values():
+        tests.sort(key=lambda t: int(t[0].rsplit("-", 1)[1]))
+    return found
+
+
+def remove_duplicates(token, tests):
+    """Keeps the oldest Test of a summary and deletes the others (e.g. two runs that created them at once)."""
+    for key, issue_id in tests[1:]:
+        try:
+            graphql(token, "mutation($id: String!) { deleteTest(issueId: $id) }", {"id": issue_id})
+            print(f"  deleted duplicate {key} (kept {tests[0][0]})")
+        except RuntimeError as error:
+            print(f"  WARNING: could not delete duplicate {key}: {error}")
 
 
 def create_test(token, project, group):
@@ -138,8 +151,11 @@ def main():
     known = existing_tests(token, project)
     results = []
     for group in groups:
-        key = known.get(group["summary"])
-        if key is None:
+        tests = known.get(group["summary"])
+        if tests:
+            key = tests[0][0]
+            remove_duplicates(token, tests)
+        else:
             key = create_test(token, project, group)
             print(f"created {key}: {group['summary']}")
         results.append({"testKey": key, "status": group["status"]})
