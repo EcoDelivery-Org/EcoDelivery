@@ -38,10 +38,10 @@ jobs:
         run: mvn -B verify
 
       # Xray: report the Cucumber results as a Test Execution (Tests are created/linked on first use).
-      # Skipped when the secrets are not set. Xray's own Cucumber import is not used: it is rejected in this
+      # Only on pull requests (a push would add a second Test Execution), and skipped when the secrets are not set. Xray's own Cucumber import is not used: it is rejected in this
       # team-managed space, so ProjX/scripts/xray_report.py uses the GraphQL and JSON APIs instead.
       - name: Report Cucumber results to Xray
-        if: always() && env.XRAY_CLIENT_ID != ''
+        if: always() && github.event_name == 'pull_request' && env.XRAY_CLIENT_ID != ''
         continue-on-error: true      # an Xray outage or bad key must not block the build
         env:
           JIRA_PROJECT_KEY: ECO

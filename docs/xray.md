@@ -20,7 +20,7 @@ The CI step `Report Cucumber results to Xray` runs `ProjX/scripts/xray_report.py
    `<Feature>: <Scenario>` (a Scenario Outline is one Test), linked to the story named by its `@REQ_ECO-<n>` tag;
 2. creates one Test Execution, `Cucumber run #<n> (<commit>)`, with the PASSED/FAILED result of every Test.
 
-It needs the repository secrets `XRAY_CLIENT_ID` and `XRAY_CLIENT_SECRET` (Xray API Key, scope *Standard*);
+It runs on pull requests only. It needs the repository secrets `XRAY_CLIENT_ID` and `XRAY_CLIENT_SECRET` (Xray API Key, scope *Standard*);
 without them the step is skipped, and an Xray error never fails the build.
 
 Xray's own Cucumber import (`/import/execution/cucumber`) is **not** used: in the team-managed Jira space it
