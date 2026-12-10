@@ -1,4 +1,4 @@
-@ECO-35 @US11
+@REQ_ECO-35 @ECO-35 @US11
 Feature: Vehicle usage end and return
   As a courier
   I want to return a bicycle at an authorized hub and end my usage session

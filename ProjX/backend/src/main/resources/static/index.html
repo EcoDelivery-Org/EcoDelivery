@@ -6,7 +6,7 @@
   <title>EcoDelivery</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
@@ -19,7 +19,8 @@
       </div>
       <p class="muted">Gestão de frotas de e-bikes de carga para entregas urbanas.</p>
 
-      <form id="loginForm" class="form">
+      <!-- US14: real login, used when the backend has accounts enabled -->
+      <form id="loginForm" class="form hidden">
         <label class="field">
           <span>Email</span>
           <input type="email" id="loginEmail" placeholder="nome@empresa.pt" autocomplete="username" required>
@@ -28,11 +29,38 @@
           <span>Palavra-passe</span>
           <input type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password" required>
         </label>
-        <p id="loginError" class="login-error hidden" role="alert"></p>
-        <button type="submit" id="loginSubmit" class="btn btn-primary btn-block">Entrar</button>
+        <p id="loginError" class="form-error hidden" role="alert"></p>
+        <button type="submit" class="btn btn-primary btn-block">Entrar</button>
       </form>
 
-      <p id="loginNote" class="note">Entre com a conta atribuída pelo administrador da plataforma.</p>
+      <!-- Demo mode: the backend runs without accounts, so the user picks the role to try -->
+      <form id="demoForm" class="form hidden">
+        <label class="field">
+          <span>Entrar como</span>
+          <select id="demoRole" required>
+            <option value="COURIER">Estafeta</option>
+            <option value="OPERATOR">Operador de frota</option>
+            <option value="TECHNICIAN">Técnico de manutenção</option>
+            <option value="COMPANY_MANAGER">Gestor de empresa</option>
+            <option value="ADMIN">Administrador</option>
+          </select>
+        </label>
+        <label class="field" id="demoCourierField">
+          <span>Estafeta</span>
+          <select id="demoCourier"></select>
+        </label>
+        <label class="field hidden" id="demoCompanyField">
+          <span>Empresa</span>
+          <select id="demoCompany"></select>
+        </label>
+        <label class="field hidden" id="demoTechnicianField">
+          <span>Nome do técnico</span>
+          <input type="text" id="demoTechnician" placeholder="daniel@ecodelivery.pt">
+        </label>
+        <button type="submit" class="btn btn-primary btn-block">Entrar</button>
+      </form>
+
+      <p id="loginNote" class="note">A verificar o servidor…</p>
     </div>
   </main>
 
@@ -45,35 +73,40 @@
       </div>
 
       <nav class="nav">
+        <!-- data-roles: who sees each view; it matches the API access rules (SecurityConfiguration) -->
         <div class="nav-group">
           <span class="nav-title">Operação</span>
-          <button class="nav-item active" data-view="overview" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Visão geral</button>
-          <button class="nav-item" data-view="reservations" data-roles="ADMIN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Reservas</button>
-          <button class="nav-item" data-view="finder" data-roles="ADMIN OPERATOR TECHNICIAN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Encontrar hub</button>
+          <button class="nav-item" data-view="courier" data-roles="COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h7l2.5 7.5M9 9l3 7.5H5.5M14 6h3"/></svg>A minha e-bike</button>
+          <button class="nav-item" data-view="overview" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Visão geral</button>
+          <button class="nav-item" data-view="reservations" data-roles="ADMIN"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Reservas</button>
+          <button class="nav-item" data-view="finder" data-roles="ADMIN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Encontrar e-bike</button>
         </div>
         <div class="nav-group">
           <span class="nav-title">Frota</span>
-          <button class="nav-item" data-view="hubs" data-roles="ADMIN OPERATOR TECHNICIAN"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Hubs</button>
-          <button class="nav-item" data-view="bikes" data-roles="ADMIN OPERATOR TECHNICIAN"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h7l2.5 7.5M9 9l3 7.5H5.5M14 6h3"/></svg>E-Bikes</button>
+          <button class="nav-item" data-view="hubs" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>Hubs</button>
+          <button class="nav-item" data-view="bikes" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5 9 9h7l2.5 7.5M9 9l3 7.5H5.5M14 6h3"/></svg>E-Bikes</button>
         </div>
         <div class="nav-group">
           <span class="nav-title">Oficina</span>
           <button class="nav-item" data-view="maintenance" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6a4 4 0 0 0 5 5L11 19.5a2.1 2.1 0 0 1-3-3L16.5 8"/><path d="M14.5 6a4 4 0 0 1 4-3l-2.5 3 2 2 3-2.5a4 4 0 0 1-2 5"/></svg>Manutenção</button>
-          <button class="nav-item" data-view="technician" data-roles="ADMIN TECHNICIAN"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>Técnico</button>
+          <button class="nav-item" data-view="technician" data-roles="ADMIN TECHNICIAN"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>As minhas tarefas</button>
         </div>
         <div class="nav-group">
           <span class="nav-title">Gestão</span>
-          <button class="nav-item" data-view="couriers" data-roles="ADMIN COMPANY_MANAGER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2.1.7 3.5 2.5 3.5 5.2"/></svg>Estafetas</button>
-          <button class="nav-item" data-view="payments" data-roles="ADMIN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Histórico</button>
+          <button class="nav-item" data-view="couriers" data-roles="ADMIN"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2.1.7 3.5 2.5 3.5 5.2"/></svg>Empresas e estafetas</button>
           <button class="nav-item" data-view="users" data-roles="ADMIN"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Utilizadores</button>
+          <button class="nav-item" data-view="payments" data-roles="ADMIN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Histórico</button>
+          <button class="nav-item" data-view="client" data-roles="ADMIN COMPANY_MANAGER"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Painel do cliente</button>
           <button class="nav-item" data-view="logs" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Auditoria</button>
         </div>
       </nav>
 
       <div class="sidebar-footer">
         <div class="user">
-          <span id="userEmail" class="user-email"></span>
-          <span id="userRole" class="user-role"></span>
+          <div class="user-info">
+            <span id="userEmail" class="user-email"></span>
+            <span id="userRole" class="user-role"></span>
+          </div>
           <button id="logoutBtn" class="link">Sair</button>
         </div>
       </div>
@@ -81,8 +114,44 @@
 
     <main class="content">
 
+      <!-- Estafeta: reserva, sessão em curso e regras (US09, US10, US11, US15) -->
+      <section id="view-courier" class="view">
+        <header class="page-header">
+          <div>
+            <h1>A minha e-bike</h1>
+            <p class="muted">Reserve uma e-bike, comece a utilização no hub e devolva-a no fim.</p>
+          </div>
+          <button class="btn btn-primary" data-view-link="finder">Encontrar e-bike</button>
+        </header>
+
+        <div class="card">
+          <div class="card-header"><h2>Agora</h2></div>
+          <div id="courierCurrent" class="panel courier-now" aria-live="polite">
+            <p class="muted">A carregar…</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Regras da sua empresa</h2></div>
+          <div class="panel">
+            <div class="stats" id="courierRules"><p class="muted">A carregar…</p></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Reservas recentes</h2>
+            <button type="button" class="link" data-view-link="payments">Ver histórico e cobranças</button>
+          </div>
+          <table class="table">
+            <thead><tr><th>#</th><th>E-Bike</th><th>Início</th><th>Estado</th></tr></thead>
+            <tbody id="courierReservationsBody"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- Visão geral -->
-      <section id="view-overview" class="view active">
+      <section id="view-overview" class="view">
         <header class="page-header">
           <div>
             <h1>Visão geral</h1>
@@ -282,10 +351,11 @@
       <section id="view-finder" class="view">
         <header class="page-header">
           <div>
-            <h1>Encontrar hub</h1>
+            <h1>Encontrar e-bike</h1>
             <p class="muted">Hubs próximos de uma morada, com e-bikes disponíveis.</p>
           </div>
         </header>
+        <p id="finderPolicyNote" class="muted hidden"></p>
 
         <div class="card">
           <form id="hubSearchForm" class="form form-inline">
@@ -306,8 +376,8 @@
           <div class="card">
             <div class="card-header"><h2 id="hubBikesTitle">E-Bikes do hub</h2></div>
             <table class="table">
-              <thead><tr><th>Série</th><th>Carga</th><th>Bateria</th></tr></thead>
-              <tbody id="hubBikesTableBody"><tr><td colspan="3" class="empty">Selecione um hub.</td></tr></tbody>
+              <thead><tr><th>Série</th><th>Carga</th><th>Bateria</th><th></th></tr></thead>
+              <tbody id="hubBikesTableBody"><tr><td colspan="4" class="empty">Selecione um hub.</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -346,7 +416,7 @@
             </label>
             <label class="field field-wide"><span>Descrição da avaria</span><input type="text" id="ticketDescription" placeholder="Bateria descarregada, falha no sensor" required></label>
             <label class="field"><span>Tempo-alvo (horas)</span><input type="number" id="ticketTargetHours" min="1" placeholder="Por omissão da prioridade"></label>
-            <label class="field"><span>Técnico</span><input type="text" id="ticketTechnician" placeholder="Opcional"></label>
+            <label class="field"><span>Técnico</span><input type="text" id="ticketTechnician" list="technicianOptions" placeholder="Opcional"></label>
             <div class="form-actions">
               <button type="button" class="btn" data-toggle="ticketFormCard">Cancelar</button>
               <button type="submit" class="btn btn-primary">Criar ticket</button>
@@ -356,23 +426,25 @@
 
         <div class="card">
           <div class="card-header">
-            <input type="text" id="ticketTechnicianFilter" class="select-sm" placeholder="Fila do técnico…">
+            <input type="text" id="ticketTechnicianFilter" class="select-sm" list="technicianOptions" placeholder="Fila do técnico…">
+            <label class="check"><input type="checkbox" id="ticketOverdueOnly"> Só fora do prazo (SLA)</label>
           </div>
           <table class="table">
-            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Técnico</th></tr></thead>
+            <thead><tr><th>Ticket</th><th>Defeito</th><th>Prazo SLA</th><th>Estado</th><th>Técnico</th><th></th></tr></thead>
             <tbody id="ticketsTableBody"></tbody>
           </table>
         </div>
+        <datalist id="technicianOptions"></datalist>
       </section>
 
       <!-- Técnico: execução de ordens de trabalho (US04) -->
       <section id="view-technician" class="view">
         <header class="page-header">
           <div>
-            <h1>Área do técnico</h1>
+            <h1>As minhas tarefas</h1>
             <p class="muted">Tarefas atribuídas, ordenadas por urgência de SLA. Ao concluir, a e-bike volta a ficar disponível se cumprir as condições de operação.</p>
           </div>
-          <label class="field"><span>Técnico</span><input type="text" id="technicianName" placeholder="O seu nome"></label>
+          <label class="field" id="technicianNameField"><span>Técnico</span><input type="text" id="technicianName" list="technicianOptions" placeholder="O seu nome"></label>
         </header>
         <div class="card">
           <table class="table">
@@ -389,7 +461,7 @@
             <h1>Histórico</h1>
             <p class="muted">Viagens do estafeta e respetivas cobranças. Clique numa viagem para ver o detalhe.</p>
           </div>
-          <select id="paymentCourierId" class="select-sm"></select>
+          <select id="paymentCourierId" class="select-sm" aria-label="Estafeta"></select>
         </header>
 
         <div class="card">
@@ -460,40 +532,55 @@
         </div>
       </section>
 
-      <!-- Utilizadores (US14) -->
-      <section id="view-users" class="view">
+      <!-- Painel do cliente institucional: KPIs e SLA (US07) -->
+      <section id="view-client" class="view">
         <header class="page-header">
           <div>
-            <h1>Utilizadores</h1>
-            <p class="muted">Contas de acesso à plataforma e respetivos papéis.</p>
+            <h1>Painel do cliente</h1>
+            <p class="muted">Utilização, disponibilidade e desempenho de manutenção do serviço contratado.</p>
+          </div>
+          <div class="header-actions">
+            <select id="kpiCompany" class="select-sm" aria-label="Empresa"></select>
+            <button type="button" class="btn" id="kpiPolicyBtn">Política de utilização</button>
           </div>
         </header>
 
         <div class="card">
-          <div class="card-header"><h2>Nova conta</h2></div>
-          <form id="createUserForm" class="form form-grid">
-            <label class="field"><span>Email</span><input type="email" id="userAccountEmail" autocomplete="off" required></label>
-            <label class="field"><span>Palavra-passe</span><input type="password" id="userAccountPassword" autocomplete="new-password" minlength="8" required></label>
-            <label class="field"><span>Papel</span>
-              <select id="userAccountRole" required>
-                <option value="OPERATOR">Operador</option>
-                <option value="TECHNICIAN">Técnico</option>
-                <option value="COMPANY_MANAGER">Gestor de empresa</option>
-                <option value="COURIER">Estafeta</option>
-                <option value="ADMIN">Administrador</option>
-              </select>
-            </label>
-            <label class="field hidden" id="userAccountCourierField"><span>Estafeta</span><select id="userAccountCourier"></select></label>
-            <label class="field hidden" id="userAccountCompanyField"><span>Empresa</span><select id="userAccountCompany"></select></label>
-            <div class="form-actions"><button type="submit" class="btn btn-primary">Criar conta</button></div>
+          <form id="kpiFilterForm" class="form form-inline">
+            <label class="field field-sm"><span>De</span><input type="date" id="kpiFrom"></label>
+            <label class="field field-sm"><span>Até</span><input type="date" id="kpiTo"></label>
+            <button type="submit" class="btn btn-primary">Atualizar</button>
           </form>
+        </div>
+        <p id="kpiStatus" class="muted" role="status"></p>
+
+        <h2>Utilização e disponibilidade</h2>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Utilização da frota</span><span class="stat-value" id="kpiUtilization">—</span><span class="muted" id="kpiUtilizationDetail"></span></div>
+          <div class="stat"><span class="stat-label">Disponibilidade agora</span><span class="stat-value" id="kpiAvailability">—</span><span class="muted" id="kpiAvailabilityDetail"></span></div>
+          <div class="stat"><span class="stat-label">Utilizações</span><span class="stat-value" id="kpiUses">—</span><span class="muted" id="kpiUsesDetail"></span></div>
+          <div class="stat"><span class="stat-label">Média por dia</span><span class="stat-value" id="kpiUsesPerDay">—</span><span class="muted" id="kpiUsesPerDayDetail"></span></div>
+        </div>
+
+        <h2>Manutenção (frota partilhada)</h2>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Cumprimento de SLA</span><span class="stat-value" id="kpiSla">—</span><span class="muted" id="kpiSlaDetail"></span></div>
+          <div class="stat"><span class="stat-label">Tempo médio de reparação</span><span class="stat-value" id="kpiRepair">—</span><span class="muted" id="kpiRepairDetail"></span></div>
+        </div>
+
+        <h2>Qualidade do serviço</h2>
+        <p class="muted">Desde o arranque da plataforma; os percentis (p95) referem-se à última hora.</p>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Latência da API (p95)</span><span class="stat-value" id="kpiLatency">—</span><span class="muted" id="kpiLatencyDetail"></span></div>
+          <div class="stat"><span class="stat-label">Taxa de erro da API</span><span class="stat-value" id="kpiErrorRate">—</span><span class="muted" id="kpiErrorRateDetail"></span></div>
+          <div class="stat"><span class="stat-label">Atraso da telemetria (p95)</span><span class="stat-value" id="kpiLag">—</span><span class="muted" id="kpiLagDetail"></span></div>
         </div>
 
         <div class="card">
-          <div class="card-header"><h2>Contas</h2></div>
+          <div class="card-header"><h2>Utilizações por dia</h2></div>
           <table class="table">
-            <thead><tr><th>Email</th><th>Papel</th><th>Ligação</th><th>Estado</th><th></th></tr></thead>
-            <tbody id="usersTableBody"></tbody>
+            <thead><tr><th>Dia</th><th>Utilizações</th></tr></thead>
+            <tbody id="kpiPerDayBody"></tbody>
           </table>
         </div>
       </section>
@@ -516,6 +603,53 @@
           <table class="table">
             <thead><tr><th>Data</th><th>Tipo</th><th>Ativo</th><th>Ação</th><th>Detalhes</th></tr></thead>
             <tbody id="logsTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Administração: contas, papéis e permissões (US14, cenário E) -->
+      <section id="view-users" class="view">
+        <header class="page-header">
+          <div>
+            <h1>Utilizadores</h1>
+            <p class="muted">Contas da plataforma e o papel de cada uma. Cada papel só vê as funcionalidades que lhe pertencem.</p>
+          </div>
+          <button class="btn btn-primary" data-toggle="userFormCard" id="newUserBtn">Nova conta</button>
+        </header>
+
+        <p id="usersDisabledNote" class="notice hidden">
+          A gestão de contas só está disponível com a autenticação ativa no servidor
+          (<code>ECODELIVERY_SECURITY_ENABLED=true</code>). Em modo demonstração não existem contas.
+        </p>
+
+        <div id="userFormCard" class="card hidden">
+          <form id="createUserForm" class="form form-grid">
+            <label class="field"><span>Email</span><input type="email" id="userEmailInput" autocomplete="off" required></label>
+            <label class="field"><span>Palavra-passe inicial</span><input type="password" id="userPassword" autocomplete="new-password" required></label>
+            <label class="field"><span>Papel</span>
+              <select id="userRoleInput" required>
+                <option value="COURIER">Estafeta</option>
+                <option value="OPERATOR">Operador de frota</option>
+                <option value="TECHNICIAN">Técnico de manutenção</option>
+                <option value="COMPANY_MANAGER">Gestor de empresa</option>
+                <option value="ADMIN">Administrador</option>
+              </select>
+            </label>
+            <label class="field" id="userCourierField"><span>Estafeta</span><select id="userCourier"></select></label>
+            <label class="field hidden" id="userCompanyField"><span>Empresa</span><select id="userCompany"></select></label>
+            <p class="sub field-wide">Para uma empresa nova, registe-a primeiro (e os seus estafetas) em
+              <button type="button" class="link" data-view-link="couriers">Empresas e estafetas</button>.</p>
+            <div class="form-actions">
+              <button type="button" class="btn" data-toggle="userFormCard">Cancelar</button>
+              <button type="submit" class="btn btn-primary">Criar conta</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card" id="usersCard">
+          <table class="table">
+            <thead><tr><th>Email</th><th>Papel</th><th>Associada a</th><th>Estado</th><th></th></tr></thead>
+            <tbody id="usersTableBody"></tbody>
           </table>
         </div>
       </section>
@@ -624,10 +758,21 @@
     </form>
   </dialog>
 
-  <div id="toast" class="toast hidden"></div>
+  <dialog id="confirmDialog" class="dialog">
+    <form method="dialog" class="form">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmMessage"></p>
+      <div class="form-actions">
+        <button value="cancel" class="btn" formnovalidate>Cancelar</button>
+        <button value="ok" class="btn btn-primary" id="confirmOk">Confirmar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

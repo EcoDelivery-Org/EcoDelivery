@@ -5,6 +5,7 @@ import pt.ua.tqs.ecodelivery.policy.EffectivePolicy;
 import pt.ua.tqs.ecodelivery.policy.CompanyPolicyService;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -327,6 +328,21 @@ public class SessionService {
             }
         }
         return expiredReservations;
+    }
+
+    /**
+     * US09: when a hold expires if it is not started, by the same rule as {@link #expireHolds}: the
+     * end of the hold or the end of the start window, whichever comes first. {@code null} unless RESERVED.
+     * Reservation times are in the platform's zone (the clock's), so the instant is taken in that zone.
+     */
+    public Instant holdExpiresAt(Reservation reservation) {
+        if (reservation.getStatus() != ReservationStatus.RESERVED || reservation.getPlannedStart() == null) {
+            return null;
+        }
+        LocalDateTime windowEnd = reservation.getPlannedStart().plus(policyService.getStartWindowTolerance());
+        LocalDateTime holdEnd = reservation.getPlannedEnd();
+        LocalDateTime expiry = holdEnd != null && holdEnd.isBefore(windowEnd) ? holdEnd : windowEnd;
+        return expiry.atZone(clock.getZone()).toInstant();
     }
 
     /**

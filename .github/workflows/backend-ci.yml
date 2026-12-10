@@ -9,6 +9,9 @@ jobs:
   build:
     name: Build, test and analyse (backend)
     runs-on: ubuntu-latest
+    env:
+      XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
+      XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
     defaults:
       run:
         working-directory: ProjX/backend
@@ -33,6 +36,16 @@ jobs:
       # Every push and PR: compile, unit tests (Surefire), integration tests (Failsafe), JaCoCo report
       - name: Build and test
         run: mvn -B verify
+
+      # Xray: report the Cucumber results as a Test Execution (Tests are created/linked on first use).
+      # Only on pull requests (a push would add a second Test Execution), and skipped when the secrets are not set. Xray's own Cucumber import is not used: it is rejected in this
+      # team-managed space, so ProjX/scripts/xray_report.py uses the GraphQL and JSON APIs instead.
+      - name: Report Cucumber results to Xray
+        if: always() && github.event_name == 'pull_request' && env.XRAY_CLIENT_ID != ''
+        continue-on-error: true      # an Xray outage or bad key must not block the build
+        env:
+          JIRA_PROJECT_KEY: ECO
+        run: python3 ../scripts/xray_report.py target/cucumber-reports/cucumber.json
 
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
