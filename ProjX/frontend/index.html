@@ -95,7 +95,7 @@
           <span class="nav-title">Gestão</span>
           <button class="nav-item" data-view="couriers" data-roles="ADMIN"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.5 2.9-5.5 6.5-5.5s6.5 2 6.5 5.5M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.8c2.1.7 3.5 2.5 3.5 5.2"/></svg>Empresas e estafetas</button>
           <button class="nav-item" data-view="users" data-roles="ADMIN"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Utilizadores</button>
-          <button class="nav-item" data-view="payments" data-roles="ADMIN COURIER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Histórico</button>
+          <button class="nav-item" data-view="payments" data-roles="ADMIN COURIER COMPANY_MANAGER"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>Histórico</button>
           <button class="nav-item" data-view="client" data-roles="ADMIN COMPANY_MANAGER"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Painel do cliente</button>
           <button class="nav-item" data-view="logs" data-roles="ADMIN OPERATOR"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 7h3"/></svg>Auditoria</button>
         </div>
@@ -542,6 +542,7 @@
           <div class="header-actions">
             <select id="kpiCompany" class="select-sm" aria-label="Empresa"></select>
             <button type="button" class="btn" id="kpiPolicyBtn">Política de utilização</button>
+            <button type="button" class="btn" id="kpiRestrictionsBtn">Restrições de utilização</button>
           </div>
         </header>
 
@@ -568,6 +569,15 @@
           <div class="stat"><span class="stat-label">Tempo médio de reparação</span><span class="stat-value" id="kpiRepair">—</span><span class="muted" id="kpiRepairDetail"></span></div>
         </div>
 
+        <h2>Custos no período</h2>
+        <p class="muted">Taxas de utilização e penalizações cobradas aos seus estafetas. A caução não é um custo: é devolvida com a e-bike.</p>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Taxas de utilização</span><span class="stat-value" id="kpiUsageFees">—</span><span class="muted" id="kpiUsageFeesDetail"></span></div>
+          <div class="stat"><span class="stat-label">Penalizações</span><span class="stat-value" id="kpiOvertime">—</span><span class="muted" id="kpiOvertimeDetail"></span></div>
+          <div class="stat"><span class="stat-label">Total</span><span class="stat-value" id="kpiCostTotal">—</span><span class="muted" id="kpiCostTotalDetail"></span></div>
+          <div class="stat"><span class="stat-label">Em dívida</span><span class="stat-value" id="kpiOwed">—</span><span class="muted" id="kpiOwedDetail"></span></div>
+        </div>
+
         <h2>Qualidade do serviço</h2>
         <p class="muted">Desde o arranque da plataforma; os percentis (p95) referem-se à última hora.</p>
         <div class="stats">
@@ -582,6 +592,19 @@
             <thead><tr><th>Dia</th><th>Utilizações</th></tr></thead>
             <tbody id="kpiPerDayBody"></tbody>
           </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Estafetas</h2><span class="muted">O registo de estafetas é feito pelo administrador.</span></div>
+          <table class="table">
+            <thead><tr><th>Nome</th><th>Email</th><th>Telefone</th><th>Em dívida</th><th></th></tr></thead>
+            <tbody id="clientCouriersBody"></tbody>
+          </table>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h2>Restrições de utilização</h2></div>
+          <div class="panel" id="clientRestrictions"></div>
         </div>
       </section>
 
@@ -741,6 +764,30 @@
         <button type="button" class="btn btn-danger" id="companyPolicyReset">Repor defaults</button>
         <div>
           <button type="button" class="btn" data-close="companyPolicyDialog">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="restrictionsDialog" class="dialog dialog-wide">
+    <h2>Restrições de utilização</h2>
+    <p class="muted policy-intro">Horário em que as e-bikes podem ser usadas e, por tipo de e-bike, os estafetas autorizados. Um tipo sem estafetas escolhidos fica disponível para todos.</p>
+    <form id="restrictionsForm" class="form form-grid">
+      <label class="field">
+        <span>Das</span>
+        <input type="time" id="resWindowStart">
+      </label>
+      <label class="field">
+        <span>Até às</span>
+        <input type="time" id="resWindowEnd">
+        <small class="sub">Pode passar da meia-noite (ex.: 22:00 até às 06:00). Vazio = a qualquer hora.</small>
+      </label>
+      <div id="resTypes" class="field-wide restriction-types"></div>
+      <div class="form-actions field-wide policy-actions">
+        <button type="button" class="btn btn-danger" id="restrictionsClear">Sem restrições</button>
+        <div>
+          <button type="button" class="btn" data-close="restrictionsDialog">Cancelar</button>
           <button type="submit" class="btn btn-primary">Guardar</button>
         </div>
       </div>
