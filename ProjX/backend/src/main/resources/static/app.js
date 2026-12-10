@@ -11,7 +11,7 @@ const DASHBOARD_REFRESH_MS = 10000;
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
   tickets: [], couriers: [], companies: [], history: null, bookableBikes: [],
-  users: [], technicians: [], courierPolicy: null
+  users: [], technicians: [], courierPolicy: null, clientCouriers: []
 };
 
 // ================= Session & roles (US14) =================
@@ -40,7 +40,7 @@ const ROLE_DATA = {
   tickets: ['ADMIN', 'OPERATOR', 'TECHNICIAN'],
   couriers: ['ADMIN'],
   companies: ['ADMIN'],
-  history: ['ADMIN', 'COURIER'],
+  history: ['ADMIN', 'COURIER', 'COMPANY_MANAGER'],
   dashboard: ['ADMIN', 'OPERATOR'],
   users: ['ADMIN'],
   technicians: ['ADMIN', 'OPERATOR'],
@@ -218,7 +218,7 @@ function logout(message) {
   refreshTimer = dashboardTimer = telemetryTimer = countdownTimer = null;
   Object.assign(state, {
     hubs: [], bikes: [], logs: [], reservations: [], tickets: [], couriers: [], companies: [],
-    history: null, bookableBikes: [], users: [], technicians: [], courierPolicy: null
+    history: null, bookableBikes: [], users: [], technicians: [], courierPolicy: null, clientCouriers: []
   });
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
@@ -371,7 +371,8 @@ const skip = () => Promise.resolve();
 async function refreshAll() {
   if (!session) return;
   // Couriers first: the reservation and payment lists depend on the selected courier.
-  await Promise.all([can('couriers') ? loadCouriers() : skip(), can('companies') ? loadCompanies() : skip()]);
+  await Promise.all([can('couriers') ? loadCouriers() : skip(), can('companies') ? loadCompanies() : skip(),
+    hasRole('COMPANY_MANAGER') ? loadClientCouriers(session.companyId) : skip()]);
   renderCouriers();
   await Promise.all([
     can('hubs') ? loadHubs() : skip(),
@@ -967,6 +968,38 @@ function setupForms() {
     if (companyId) openCompanyPolicy(Number(companyId));
   });
   $('kpiFilterForm').addEventListener('submit', (e) => { e.preventDefault(); loadClientDashboard(); });
+  $('kpiRestrictionsBtn').addEventListener('click', async () => {
+    const companyId = await clientCompanyId();
+    if (companyId) openRestrictions(Number(companyId));
+  });
+  $('clientCouriersBody').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-client-history]');
+    if (!btn) return;
+    $('paymentCourierId').value = btn.dataset.clientHistory;
+    showView('payments');
+  });
+  $('restrictionsClear').addEventListener('click', () => {
+    $('resWindowStart').value = '';
+    $('resWindowEnd').value = '';
+    $('resTypes').querySelectorAll('input[type=checkbox]').forEach(box => { box.checked = false; });
+  });
+  handleForm('restrictionsForm', async () => {
+    const companyId = $('restrictionsForm').dataset.companyId;
+    const eligibleByType = {};
+    $('resTypes').querySelectorAll('.restriction-type').forEach(group => {
+      const couriers = [...group.querySelectorAll('input:checked')].map(box => Number(box.value));
+      if (couriers.length) eligibleByType[group.dataset.type] = couriers;
+    });
+    const payload = {
+      windowStart: $('resWindowStart').value || null,
+      windowEnd: $('resWindowEnd').value || null,
+      eligibleByType
+    };
+    const saved = await api(`/companies/${companyId}/policy/restrictions`, { method: 'PUT', body: JSON.stringify(payload) });
+    $('restrictionsDialog').close();
+    renderRestrictionsSummary(saved);
+    toast('Restrições guardadas.', 'success');
+  }, { reset: false });
 
   $('paymentCourierId').addEventListener('change', reloadHistory);
   $('historyFilterForm').addEventListener('submit', (e) => { e.preventDefault(); reloadHistory(); });
@@ -1383,7 +1416,9 @@ function fillSelect(id, html) {
 function renderCouriers() {
   const options = state.couriers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
   fillSelect('reservationCourierId', options);
-  fillSelect('paymentCourierId', options);
+  // DEC-43: a company manager sees the history of their own company's couriers only
+  const historyCouriers = hasRole('COMPANY_MANAGER') ? state.clientCouriers : state.couriers;
+  fillSelect('paymentCourierId', historyCouriers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
   fillSelect('courierCompany', '<option value="">Sem empresa (não elegível)</option>' +
     state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
 
@@ -1509,6 +1544,7 @@ async function clientCompanyId() {
 async function loadClientDashboard() {
   const companyId = await clientCompanyId();
   $('kpiPolicyBtn').disabled = !companyId;
+  $('kpiRestrictionsBtn').disabled = !companyId;
   if (!companyId) return clearClientDashboard('Ainda não existem empresas.');
 
   const params = new URLSearchParams();
@@ -1516,8 +1552,16 @@ async function loadClientDashboard() {
   if ($('kpiTo').value) params.set('to', $('kpiTo').value);
   const request = ++kpiRequest;
   try {
-    const data = await api(`/companies/${encodeURIComponent(companyId)}/dashboard?${params}`);
-    if (request === kpiRequest) renderClientDashboard(data);   // ignore an overtaken reply
+    const id = encodeURIComponent(companyId);
+    const [data, restrictions] = await Promise.all([
+      api(`/companies/${id}/dashboard?${params}`),
+      api(`/companies/${id}/policy/restrictions`),
+      loadClientCouriers(companyId)
+    ]);
+    if (request !== kpiRequest) return;   // ignore an overtaken reply
+    renderClientDashboard(data);
+    renderClientCouriers();
+    renderRestrictionsSummary(restrictions);
   } catch (err) {
     if (request === kpiRequest) clearClientDashboard(err.message);
   }
@@ -1530,13 +1574,16 @@ function setKpi(id, value, detail = '') {
 
 function clearClientDashboard(message) {
   ['kpiUtilization', 'kpiAvailability', 'kpiUses', 'kpiUsesPerDay', 'kpiSla', 'kpiRepair',
-    'kpiLatency', 'kpiErrorRate', 'kpiLag'].forEach(id => setKpi(id, '—'));
+    'kpiLatency', 'kpiErrorRate', 'kpiLag', 'kpiUsageFees', 'kpiOvertime', 'kpiCostTotal', 'kpiOwed']
+    .forEach(id => setKpi(id, '—'));
   setEmpty($('kpiPerDayBody'), 2, 'Sem dados.');
+  setEmpty($('clientCouriersBody'), 5, 'Sem dados.');
+  $('clientRestrictions').textContent = '';
   $('kpiStatus').textContent = message;
 }
 
 function renderClientDashboard(d) {
-  const { utilization: u, availability: a, usage, maintenance: m, serviceMetrics: s } = d;
+  const { utilization: u, availability: a, usage, maintenance: m, costs: c, serviceMetrics: s } = d;
   $('kpiStatus').textContent = `Período: ${d.from} a ${d.to}`;
   setKpi('kpiUtilization', fmtPercent(u.rate), `${u.usedHours.toFixed(1)} h de ${u.fleetHours.toFixed(0)} h-veículo`);
   setKpi('kpiAvailability', fmtPercent(a.rate), `${a.vehiclesInService} de ${a.fleetSize} e-bikes em serviço`);
@@ -1545,6 +1592,11 @@ function renderClientDashboard(d) {
   setKpi('kpiSla', fmtPercent(m.slaComplianceRate), `${m.slaMet} cumpridos · ${m.slaBreached} em falta`);
   setKpi('kpiRepair', m.averageRepairHours == null ? '—' : `${m.averageRepairHours.toFixed(1)} h`,
     `${m.repairedTickets} ticket(s) fechado(s)`);
+  // DEC-46: what the company's couriers were charged in the period
+  setKpi('kpiUsageFees', fmtMoney(c.usageFees));
+  setKpi('kpiOvertime', fmtMoney(c.overtimePenalties));
+  setKpi('kpiCostTotal', fmtMoney(c.total));
+  setKpi('kpiOwed', fmtMoney(c.owed), Number(c.owed) > 0 ? 'cobranças falhadas por pagar' : '');
   setKpi('kpiLatency', fmtMillis(s.apiLatencyP95Ms), `média ${fmtMillis(s.apiLatencyMeanMs)}`);
   setKpi('kpiErrorRate', fmtPercent(s.apiErrorRate), `${s.apiRequests} pedido(s)`);
   setKpi('kpiLag', fmtMillis(s.telemetryLagP95Ms),
@@ -1556,6 +1608,82 @@ function renderClientDashboard(d) {
       <td>${esc(day.date)}</td>
       <td>${day.uses}<div class="bar"><div style="width:${Math.round((day.uses / max) * 100)}%"></div></div></td>
     </tr>`).join('');
+}
+
+// DEC-44: the company's couriers with what each one owes (read-only, DEC-45)
+async function loadClientCouriers(companyId) {
+  try {
+    state.clientCouriers = companyId == null || companyId === ''
+      ? [] : await api(`/companies/${encodeURIComponent(companyId)}/couriers`);
+  } catch (err) {
+    state.clientCouriers = [];
+    console.error('Erro a carregar os estafetas da empresa:', err);
+  }
+  if (hasRole('COMPANY_MANAGER')) renderCouriers();
+}
+
+function renderClientCouriers() {
+  const tbody = $('clientCouriersBody');
+  if (!state.clientCouriers.length) return setEmpty(tbody, 5, 'A empresa ainda não tem estafetas.');
+  tbody.innerHTML = state.clientCouriers.map(c => `
+    <tr>
+      <td><strong>${esc(c.name)}</strong></td>
+      <td>${esc(c.email)}</td>
+      <td>${esc(c.phone || '—')}</td>
+      <td class="${Number(c.owedAmount) > 0 ? 'overdue' : ''}">${fmtMoney(c.owedAmount)}</td>
+      <td class="actions"><button class="btn btn-sm" data-client-history="${c.id}">Histórico</button></td>
+    </tr>`).join('');
+}
+
+// ================= Usage restrictions (US13, DEC-48) =================
+const clientCourierName = (id) => state.clientCouriers.find(c => c.id === id)?.name || `Estafeta #${id}`;
+const hhmm = (time) => (time ? String(time).slice(0, 5) : '');
+
+function renderRestrictionsSummary(r) {
+  const box = $('clientRestrictions');
+  const types = Object.entries(r.eligibleByType || {});
+  if (!r.windowStart && !types.length) {
+    box.innerHTML = '<p class="muted">Sem restrições: as e-bikes podem ser usadas a qualquer hora por todos os estafetas.</p>';
+    return;
+  }
+  const schedule = r.windowStart
+    ? `Horário: das ${hhmm(r.windowStart)} às ${hhmm(r.windowEnd)}`
+    : 'Horário: a qualquer hora';
+  box.innerHTML = `<p class="restriction-summary">${esc(schedule)}</p>`
+    + (types.length
+      ? types.map(([type, ids]) => `<p class="restriction-summary"><strong>${esc(type)}</strong>: `
+        + `${ids.map(id => esc(clientCourierName(id))).join(', ')}</p>`).join('')
+      : '<p class="muted">Todos os tipos de e-bike podem ser usados por todos os estafetas.</p>');
+}
+
+async function openRestrictions(companyId) {
+  try {
+    const id = encodeURIComponent(companyId);
+    const [restrictions, vehicleTypes] = await Promise.all([
+      api(`/companies/${id}/policy/restrictions`),
+      api(`/companies/${id}/vehicle-types`),
+      loadClientCouriers(companyId)
+    ]);
+    const eligible = restrictions.eligibleByType || {};
+    // types that still have rules but no bike in service are kept, so they can be removed
+    const types = [...new Set([...vehicleTypes, ...Object.keys(eligible)])].sort();
+    $('restrictionsForm').dataset.companyId = companyId;
+    $('resWindowStart').value = hhmm(restrictions.windowStart);
+    $('resWindowEnd').value = hhmm(restrictions.windowEnd);
+    $('resTypes').innerHTML = !types.length
+      ? '<p class="muted">Ainda não existem e-bikes em serviço.</p>'
+      : !state.clientCouriers.length
+        ? '<p class="muted">A empresa ainda não tem estafetas.</p>'
+        : types.map(type => `
+          <fieldset class="restriction-type" data-type="${esc(type)}">
+            <legend>${esc(type)}</legend>
+            ${state.clientCouriers.map(c => `
+              <label><input type="checkbox" value="${c.id}" ${(eligible[type] || []).includes(c.id) ? 'checked' : ''}>${esc(c.name)}</label>`).join('')}
+          </fieldset>`).join('');
+    $('restrictionsDialog').showModal();
+  } catch (err) {
+    toast(err.message, 'error');
+  }
 }
 
 function fmtPercent(ratio) {

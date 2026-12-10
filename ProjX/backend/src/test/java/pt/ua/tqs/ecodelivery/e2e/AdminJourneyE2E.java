@@ -47,7 +47,7 @@ class AdminJourneyE2E extends WebUiE2EBase {
         login(manager, PASSWORD);
         assertThat(page.locator("#view-client")).isVisible();
         assertThat(page.locator("#kpiCompany")).isHidden();
-        assertThat(page.locator(".nav-item:not(.hidden)")).hasCount(1);
+        assertThat(page.locator(".nav-item:not(.hidden)")).hasCount(2);   // client panel and history (DEC-43)
         logout();
 
         login(ADMIN_EMAIL, ADMIN_PASSWORD);
