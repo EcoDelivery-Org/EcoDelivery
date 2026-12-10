@@ -9,6 +9,7 @@ import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import io.restassured.http.ContentType;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -36,13 +37,15 @@ import pt.ua.tqs.ecodelivery.port.GeocodingPort;
         "ecodelivery.security.enabled=true",
         "ecodelivery.security.jwt-secret=e2e-secret-0123456789-0123456789-0123",
         "ecodelivery.security.bootstrap-admin.email=" + WebUiE2EBase.ADMIN_EMAIL,
-        "ecodelivery.security.bootstrap-admin.password=" + WebUiE2EBase.ADMIN_PASSWORD
+        "ecodelivery.security.bootstrap-admin.password=" + WebUiE2EBase.ADMIN_PASSWORD,
+        "ecodelivery.telemetry.api-key=" + WebUiE2EBase.TELEMETRY_KEY
 })
 abstract class WebUiE2EBase {
 
     static final String ADMIN_EMAIL = "admin@e2e.test";
     static final String ADMIN_PASSWORD = "admin-e2e-password";
     static final String PASSWORD = "account-e2e-password";
+    static final String TELEMETRY_KEY = "e2e-telemetry-key";
 
     /** Universidade de Aveiro: every hub of the journeys is placed here. */
     static final double LATITUDE = 40.6302;
@@ -110,7 +113,7 @@ abstract class WebUiE2EBase {
 
     // ---------------------------------------------------------------- test data through the API
 
-    private String adminToken() {
+    protected String adminToken() {
         Map<String, String> body = Map.of("email", ADMIN_EMAIL, "password", ADMIN_PASSWORD);
         String token = given().port(port).contentType(ContentType.JSON).body(body)
                 .post("/api/auth/login").then().statusCode(200).extract().path("accessToken");
@@ -149,5 +152,23 @@ abstract class WebUiE2EBase {
         body.put("courierId", courierId);
         body.put("companyId", companyId);
         create("/api/admin/users", body);
+    }
+
+    /** A finished trip: the courier takes the bike now and the hub's dock reports it back (US10, US11). */
+    protected void completeTrip(long courierId, long bikeId, long hubId) {
+        given().port(port).header("Authorization", adminToken()).contentType(ContentType.JSON)
+                .body(Map.of("courierId", courierId, "bikeId", bikeId))
+                .post("/api/reservations/immediate").then().statusCode(201);
+        given().port(port).header("Authorization", adminToken()).contentType(ContentType.JSON)
+                .body(Map.of("bikeId", bikeId, "batteryLevel", 80))
+                .post("/api/hubs/" + hubId + "/docked").then().statusCode(200);
+    }
+
+    /** A reading from the bike's telemetry producer (US05). */
+    protected void sendTelemetry(long bikeId, long hubId, int battery, boolean fault) {
+        given().port(port).header("X-Telemetry-Key", TELEMETRY_KEY).contentType(ContentType.JSON)
+                .body(Map.of("bikeId", bikeId, "batteryLevel", battery, "hubId", hubId, "locked", true,
+                        "fault", fault, "timestamp", Instant.now().toString()))
+                .post("/api/telemetry").then().statusCode(204);
     }
 }
