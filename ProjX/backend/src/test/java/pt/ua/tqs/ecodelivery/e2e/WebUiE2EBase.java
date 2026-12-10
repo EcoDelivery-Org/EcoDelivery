@@ -110,7 +110,7 @@ abstract class WebUiE2EBase {
 
     // ---------------------------------------------------------------- test data through the API
 
-    private String adminToken() {
+    protected String adminToken() {
         Map<String, String> body = Map.of("email", ADMIN_EMAIL, "password", ADMIN_PASSWORD);
         String token = given().port(port).contentType(ContentType.JSON).body(body)
                 .post("/api/auth/login").then().statusCode(200).extract().path("accessToken");
