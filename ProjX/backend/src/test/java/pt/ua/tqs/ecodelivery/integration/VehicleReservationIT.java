@@ -110,6 +110,25 @@ class VehicleReservationIT {
     }
 
     @Test
+    @DisplayName("US09/DEC-5: a reservation a week ahead is refused and does not lock the bike")
+    void reservationFarAheadIsRefusedAndBikeStaysAvailable() throws Exception {
+        LocalDateTime start = LocalDateTime.now().plusDays(7);
+        ReservationRequest farAhead = new ReservationRequest(courier1Id, bikeId, start, start.plusHours(1));
+
+        mockMvc.perform(post("/api/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(farAhead)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail", containsString("must start within")));
+
+        mockMvc.perform(get("/api/bikes/" + bikeId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("AVAILABLE")));
+        org.assertj.core.api.Assertions.assertThat(reservationRepository.findByCourierIdOrderByPlannedStartDesc(courier1Id))
+                .isEmpty();
+    }
+
+    @Test
     @DisplayName("US09 Acceptance Flow: Temporal hold locks vehicle state for policy window; expired holds automatically return bike to active availability")
     void fullVehicleReservationAcceptanceFlow() throws Exception {
         // Step 1: Courier 1 places a temporal hold on the available e-bike while traveling to the hub
