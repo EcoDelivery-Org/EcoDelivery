@@ -6,8 +6,12 @@ import org.junit.platform.suite.api.Suite;
 
 import static io.cucumber.junit.platform.engine.Constants.GLUE_PROPERTY_NAME;
 
+/**
+ * Runs every feature in one suite, so that a single {@code cucumber.json} (all features) is produced
+ * for the Xray import; one runner per feature would overwrite the report of the previous one.
+ */
 @Suite
-@SelectClasspathResource("features/usage_history.feature")
+@SelectClasspathResource("features")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "pt.ua.tqs.ecodelivery.bdd")
-class UsageHistoryFeatureTest {
+class CucumberSuiteTest {
 }

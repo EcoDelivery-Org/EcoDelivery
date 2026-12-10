@@ -1,4 +1,4 @@
-@ECO-46 @US12
+@REQ_ECO-46 @ECO-46 @US12
 Feature: Usage history and fee reporting
   As a courier
   I want to inspect past trip logs and itemized usage fees
