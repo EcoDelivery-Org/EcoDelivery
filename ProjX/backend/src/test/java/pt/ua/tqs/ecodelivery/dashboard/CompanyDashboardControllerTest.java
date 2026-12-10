@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,8 @@ class CompanyDashboardControllerTest {
                 new CompanyDashboardResponse.Availability(1.0, 1, 1),
                 new CompanyDashboardResponse.Usage(2, 2.0, List.of(new CompanyDashboardResponse.DailyUses(day, 2))),
                 new CompanyDashboardResponse.Maintenance(0, null, 0, 0, null),
+                new CompanyDashboardResponse.Costs(new BigDecimal("5.00"), new BigDecimal("4.50"),
+                        new BigDecimal("9.50"), new BigDecimal("3.00")),
                 new ServiceMetrics.Snapshot(10, 0.1, 20.0, 50.0, 0, null, null)));
 
         mockMvc.perform(get("/api/companies/1/dashboard?from=2026-12-01&to=2026-12-01"))
@@ -41,6 +44,8 @@ class CompanyDashboardControllerTest {
                 .andExpect(jsonPath("$.availability.vehiclesInService", is(1)))
                 .andExpect(jsonPath("$.usage.perDay[0].date", is("2026-12-01")))
                 .andExpect(jsonPath("$.maintenance.slaComplianceRate", nullValue()))
+                .andExpect(jsonPath("$.costs.total", is(9.50)))
+                .andExpect(jsonPath("$.costs.owed", is(3.00)))
                 .andExpect(jsonPath("$.serviceMetrics.apiErrorRate", is(0.1)));
     }
 
