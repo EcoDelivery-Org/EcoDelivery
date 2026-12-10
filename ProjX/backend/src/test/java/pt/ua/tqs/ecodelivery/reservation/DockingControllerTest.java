@@ -43,6 +43,9 @@ class DockingControllerTest {
     @MockitoBean
     private SessionService sessionService;
 
+    @MockitoBean
+    private pt.ua.tqs.ecodelivery.policy.PolicyService policyService;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private Reservation completed;
