@@ -96,6 +96,6 @@ public class ReservationController {
     }
 
     private ReservationResponse toResponse(Reservation r) {
-        return ReservationResponse.from(r);
+        return ReservationResponse.from(r, sessionService.holdExpiresAt(r));
     }
 }

@@ -3,16 +3,56 @@ const API_BASE = window.location.protocol === 'file:'
   ? 'http://localhost:8080/api'
   : `${window.location.origin}/api`;
 
-const SESSION_KEY = 'ecodelivery.user';
+const SESSION_KEY = 'ecodelivery.session';
 const REFRESH_MS = 15000;
 const TELEMETRY_REFRESH_MS = 10000;
 const DASHBOARD_REFRESH_MS = 10000;
 
 const state = {
   hubs: [], bikes: [], logs: [], reservations: [],
-  tickets: [], couriers: [], companies: [], history: null, bookableBikes: [], users: []
+  tickets: [], couriers: [], companies: [], history: null, bookableBikes: [],
+  users: [], technicians: [], courierPolicy: null
 };
+
+// ================= Session & roles (US14) =================
+// session: { mode: 'auth' | 'demo', token, expiresAt, email, role, courierId, companyId, technician }
+let session = null;
+// whether the backend has accounts enabled; null until /auth/mode answers
+let securityEnabled = null;
+
+const ROLE_LABEL = {
+  ADMIN: 'Administrador', OPERATOR: 'Operador de frota', TECHNICIAN: 'Técnico de manutenção',
+  COMPANY_MANAGER: 'Gestor de empresa', COURIER: 'Estafeta'
+};
+
+// First view after login
+const ROLE_HOME = {
+  ADMIN: 'overview', OPERATOR: 'overview', TECHNICIAN: 'technician',
+  COMPANY_MANAGER: 'client', COURIER: 'courier'
+};
+
+// Which data each role loads; it mirrors the API access rules, so no role asks for what it cannot read
+const ROLE_DATA = {
+  hubs: ['ADMIN', 'OPERATOR', 'COURIER', 'TECHNICIAN'],
+  bikes: ['ADMIN', 'OPERATOR', 'COURIER', 'TECHNICIAN'],
+  logs: ['ADMIN', 'OPERATOR'],
+  reservations: ['ADMIN', 'COURIER'],
+  tickets: ['ADMIN', 'OPERATOR', 'TECHNICIAN'],
+  couriers: ['ADMIN'],
+  companies: ['ADMIN'],
+  history: ['ADMIN', 'COURIER'],
+  dashboard: ['ADMIN', 'OPERATOR'],
+  users: ['ADMIN'],
+  technicians: ['ADMIN', 'OPERATOR'],
+  courierPolicy: ['COURIER']
+};
+
+const can = (data) => !!session && ROLE_DATA[data].includes(session.role);
+const hasRole = (role) => session?.role === role;
+const isCourier = () => hasRole('COURIER');
+
 let refreshTimer = null;
+let countdownTimer = null;
 let telemetryTimer = null;
 let telemetryLoading = false;
 let dashboardTimer = null;
@@ -57,61 +97,49 @@ const PAYMENT_STATUS = {
   FAILED:    { label: 'Falhou', cls: 'badge-danger' }
 };
 
-// ================= Bootstrapping & auth (US14) =================
-const ROLE_LABEL = {
-  ADMIN: 'Administrador', OPERATOR: 'Operador', TECHNICIAN: 'Técnico',
-  COMPANY_MANAGER: 'Gestor de empresa', COURIER: 'Estafeta'
-};
-
-// What each role may load from the API (mirrors SecurityConfiguration on the backend).
-const ROLE_ACCESS = {
-  dashboard:    ['ADMIN', 'OPERATOR'],
-  fleet:        ['ADMIN', 'OPERATOR', 'TECHNICIAN', 'COURIER'],
-  logs:         ['ADMIN', 'OPERATOR'],
-  reservations: ['ADMIN', 'COURIER'],
-  tickets:      ['ADMIN', 'OPERATOR', 'TECHNICIAN'],
-  history:      ['ADMIN', 'COURIER'],
-  couriers:     ['ADMIN', 'COMPANY_MANAGER', 'COURIER'],
-  companies:    ['ADMIN', 'COMPANY_MANAGER'],
-  users:        ['ADMIN']
-};
-
-let session = null;   // { token, email, role, courierId, companyId, expiresAt, secured }
-let securityEnabled = true;
-let expiryTimer = null;
-
-const can = (area) => !!session && ROLE_ACCESS[area].includes(session.role);
-const viewAllowed = (name) => {
-  const btn = document.querySelector(`.nav-item[data-view="${name}"]`);
-  return !!btn && !!session && btn.dataset.roles.split(' ').includes(session.role);
-};
-const firstAllowedView = () =>
-  [...document.querySelectorAll('.nav-item')].map(b => b.dataset.view).find(viewAllowed) || 'overview';
-
+// ================= Bootstrapping & auth =================
 document.addEventListener('DOMContentLoaded', async () => {
   $('loginForm').addEventListener('submit', onLogin);
+  $('demoForm').addEventListener('submit', onDemoLogin);
+  $('demoRole').addEventListener('change', renderDemoFields);
   $('logoutBtn').addEventListener('click', () => logout());
 
-  try {
-    const status = await fetch(`${API_BASE}/auth/status`).then(r => (r.ok ? r.json() : null));
-    securityEnabled = status ? status.securityEnabled : true;
-  } catch {
-    securityEnabled = true;
-  }
-  if (!securityEnabled) {
-    $('loginNote').textContent = 'Autenticação desativada neste ambiente: qualquer email permite entrar como administrador.';
-  }
-
+  await detectAuthMode();
   const saved = readSession();
-  if (saved) enterApp(saved);
+  if (saved) {
+    session = saved;
+    enterApp();
+  }
 });
 
+// US14: with accounts enabled the user logs in; without them (default config) a demo mode lets
+// the user pick a role, so each role's web app can still be tried.
+async function detectAuthMode() {
+  try {
+    securityEnabled = (await api('/auth/mode')).securityEnabled;
+  } catch {
+    securityEnabled = null;
+  }
+  $('loginForm').classList.toggle('hidden', securityEnabled !== true);
+  $('demoForm').classList.toggle('hidden', securityEnabled !== false);
+  if (securityEnabled === true) {
+    $('loginNote').textContent = 'Use a conta criada pelo administrador da plataforma.';
+  } else if (securityEnabled === false) {
+    $('loginNote').textContent = 'Modo de demonstração: a autenticação está desligada no servidor. '
+      + 'Escolha o papel com que quer entrar.';
+    await loadDemoChoices();
+  } else {
+    $('loginNote').textContent = 'Não foi possível contactar o servidor. Recarregue a página para tentar de novo.';
+  }
+}
+
+// A stored session is kept only while it matches the server's mode and its token is still valid
 function readSession() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(SESSION_KEY));
-    if (!saved || !saved.email || !saved.role) return null;
-    if (saved.secured !== securityEnabled) return null;
-    if (saved.secured && (!saved.token || new Date(saved.expiresAt) <= new Date())) return null;
+    if (!saved || !ROLE_LABEL[saved.role]) return null;
+    if (saved.mode === 'auth' && (securityEnabled !== true || new Date(saved.expiresAt) <= new Date())) return null;
+    if (saved.mode === 'demo' && securityEnabled !== false) return null;
     return saved;
   } catch {
     return null;
@@ -120,93 +148,107 @@ function readSession() {
 
 async function onLogin(e) {
   e.preventDefault();
-  const email = $('loginEmail').value.trim();
-  const password = $('loginPassword').value;
-  if (!email || !password) return;
-  showLoginError('');
-  $('loginSubmit').disabled = true;
+  const btn = e.target.querySelector('button[type="submit"]');
+  btn.disabled = true;
+  $('loginError').classList.add('hidden');
   try {
-    let next;
-    if (securityEnabled) {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-      if (res.status === 401 || res.status === 400) throw new Error('Email ou palavra-passe inválidos.');
-      if (!res.ok) throw new Error(`Não foi possível iniciar sessão (erro ${res.status}).`);
-      const data = await res.json();
-      next = {
-        token: data.accessToken, email: data.email, role: data.role,
-        courierId: data.courierId, companyId: data.companyId, expiresAt: data.expiresAt, secured: true
-      };
-    } else {
-      next = { email, role: 'ADMIN', secured: false };
-    }
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(next));
+    const data = await api('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: $('loginEmail').value.trim(), password: $('loginPassword').value })
+    });
+    session = {
+      mode: 'auth', token: data.accessToken, expiresAt: data.expiresAt, email: data.email,
+      role: data.role, courierId: data.courierId, companyId: data.companyId
+    };
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
     $('loginForm').reset();
-    enterApp(next);
+    enterApp();
   } catch (err) {
-    showLoginError(err.message || 'Não foi possível contactar o servidor.');
+    $('loginError').textContent = err.status === 401 ? 'Email ou palavra-passe incorretos.' : err.message;
+    $('loginError').classList.remove('hidden');
   } finally {
-    $('loginSubmit').disabled = false;
+    btn.disabled = false;
   }
 }
 
-function showLoginError(message) {
-  $('loginError').textContent = message;
-  $('loginError').classList.toggle('hidden', !message);
+async function loadDemoChoices() {
+  const [couriers, companies] = await Promise.allSettled([api('/couriers'), api('/companies')]);
+  const courierList = couriers.status === 'fulfilled' ? couriers.value : [];
+  const companyList = companies.status === 'fulfilled' ? companies.value : [];
+  $('demoCourier').innerHTML = courierList.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')
+    || '<option value="">Sem estafetas registados</option>';
+  $('demoCompany').innerHTML = companyList.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')
+    || '<option value="">Sem empresas registadas</option>';
+  renderDemoFields();
 }
 
-function logout(message = '') {
+function renderDemoFields() {
+  const role = $('demoRole').value;
+  $('demoCourierField').classList.toggle('hidden', role !== 'COURIER');
+  $('demoCompanyField').classList.toggle('hidden', role !== 'COMPANY_MANAGER');
+  $('demoTechnicianField').classList.toggle('hidden', role !== 'TECHNICIAN');
+}
+
+function onDemoLogin(e) {
+  e.preventDefault();
+  const role = $('demoRole').value;
+  const demo = { mode: 'demo', role, email: `Demonstração · ${ROLE_LABEL[role]}` };
+  if (role === 'COURIER') {
+    demo.courierId = integerOrNull($('demoCourier').value);
+    if (demo.courierId == null) return toast('Registe primeiro um estafeta.', 'error');
+    demo.email = `Demonstração · ${$('demoCourier').selectedOptions[0].textContent}`;
+  } else if (role === 'COMPANY_MANAGER') {
+    demo.companyId = integerOrNull($('demoCompany').value);
+    if (demo.companyId == null) return toast('Registe primeiro uma empresa.', 'error');
+    demo.email = `Demonstração · ${$('demoCompany').selectedOptions[0].textContent}`;
+  } else if (role === 'TECHNICIAN') {
+    demo.technician = $('demoTechnician').value.trim();
+    if (!demo.technician) return toast('Indique o nome do técnico.', 'error');
+    demo.email = `Demonstração · ${demo.technician}`;
+  }
+  session = demo;
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+  enterApp();
+}
+
+function logout(message) {
   session = null;
   sessionStorage.removeItem(SESSION_KEY);
-  clearInterval(refreshTimer);
-  clearInterval(dashboardTimer);
-  clearInterval(telemetryTimer);
-  clearTimeout(expiryTimer);
-  refreshTimer = null;
-  telemetryTimer = null;
-  dashboardTimer = null;
-  expiryTimer = null;
+  [refreshTimer, dashboardTimer, telemetryTimer, countdownTimer].forEach(clearInterval);
+  refreshTimer = dashboardTimer = telemetryTimer = countdownTimer = null;
   Object.assign(state, {
     hubs: [], bikes: [], logs: [], reservations: [], tickets: [], couriers: [], companies: [],
-    history: null, bookableBikes: [], users: []
+    history: null, bookableBikes: [], users: [], technicians: [], courierPolicy: null
   });
   $('appView').classList.add('hidden');
   $('loginView').classList.remove('hidden');
-  showLoginError(message);
+  history.replaceState(null, '', location.pathname);
+  if (message) toast(message, 'error');
+  if (securityEnabled === false) loadDemoChoices();
 }
 
 let appInitialised = false;
-function enterApp(user) {
-  session = user;
+function enterApp() {
   clearInterval(refreshTimer);
-  $('userEmail').textContent = user.email;
-  $('userRole').textContent = ROLE_LABEL[user.role] || user.role;
+  $('userEmail').textContent = session.email;
+  $('userRole').textContent = ROLE_LABEL[session.role];
   $('loginView').classList.add('hidden');
   $('appView').classList.remove('hidden');
-  applyRole();
-
-  clearTimeout(expiryTimer);
-  if (user.secured) {
-    const ms = new Date(user.expiresAt) - new Date();
-    expiryTimer = setTimeout(() => logout('A sessão expirou. Volte a entrar.'), Math.max(ms, 0));
-  }
 
   if (!appInitialised) {
     setupNavigation();
     setupForms();
     setupTableActions();
     setupTechnician();
+    setupCourier();
     setupUsers();
     initHubMap();
     appInitialised = true;
   }
+  applyRole();
 
-  showView(location.hash.replace('#', '') || firstAllowedView());
+  showView(location.hash.replace('#', ''));
   refreshAll();
-  if ($('view-overview').classList.contains('active')) refreshDashboard();
   clearInterval(refreshTimer);
   clearInterval(dashboardTimer);
   refreshTimer = setInterval(() => {
@@ -217,24 +259,28 @@ function enterApp(user) {
   }, DASHBOARD_REFRESH_MS);
 }
 
-// Shows only the views this role may use and locks the fields that identify the user.
+// Shows only the menus of the session's role and adapts the shared views to it
 function applyRole() {
-  document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('hidden', !viewAllowed(btn.dataset.view)));
-  document.querySelectorAll('.nav-group').forEach(group =>
-    group.classList.toggle('hidden', ![...group.querySelectorAll('.nav-item')].some(b => !b.classList.contains('hidden'))));
-
-  const courier = session.role === 'COURIER';
-  $('reservationCourierId').disabled = courier;
-  $('paymentCourierId').disabled = courier;
-
-  const technician = session.role === 'TECHNICIAN';
-  $('technicianName').readOnly = technician;
-  if (technician) $('technicianName').value = session.email;
-
-  // A company manager only sees their own company's couriers and policy.
-  const manager = session.role === 'COMPANY_MANAGER';
-  $('createCompanyForm').closest('.split').classList.toggle('hidden', manager);
+  const role = session.role;
+  document.querySelectorAll('.nav-item').forEach(item => {
+    item.classList.toggle('hidden', !item.dataset.roles.split(' ').includes(role));
+  });
+  document.querySelectorAll('.nav-group').forEach(group => {
+    group.classList.toggle('hidden', !group.querySelector('.nav-item:not(.hidden)'));
+  });
+  // a courier, technician or company manager acts only as themselves
+  $('paymentCourierId').classList.toggle('hidden', isCourier());
+  $('technicianNameField').classList.toggle('hidden', hasRole('TECHNICIAN'));
+  $('kpiCompany').classList.toggle('hidden', hasRole('COMPANY_MANAGER'));
+  $('finderPolicyNote').classList.toggle('hidden', !isCourier());
+  const accounts = session.mode === 'auth';
+  $('usersDisabledNote').classList.toggle('hidden', accounts);
+  $('usersCard').classList.toggle('hidden', !accounts);
+  $('newUserBtn').classList.toggle('hidden', !accounts);
+  if (!accounts) $('userFormCard').classList.add('hidden');
 }
+
+const canSeeView = (name) => !!document.querySelector(`.nav-item[data-view="${name}"]:not(.hidden)`);
 
 // ================= Navigation =================
 function setupNavigation() {
@@ -247,28 +293,35 @@ function setupNavigation() {
   document.querySelectorAll('[data-action="refresh"]').forEach(btn =>
     btn.addEventListener('click', () => { refreshAll(); if ($('view-overview').classList.contains('active')) refreshDashboard(); }));
 
-  document.querySelectorAll('[data-view-link]').forEach(btn =>
-    btn.addEventListener('click', () => showView(btn.dataset.viewLink)));
+  // also covers links rendered later (e.g. in the courier's current-session card)
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-view-link]');
+    if (link) showView(link.dataset.viewLink);
+  });
 
-  window.addEventListener('hashchange', () => showView(location.hash.replace('#', '')));
+  window.addEventListener('hashchange', () => {
+    if (session) showView(location.hash.replace('#', ''));
+  });
 }
 
 function showView(name) {
-  if (!$(`view-${name}`) || !viewAllowed(name)) name = firstAllowedView();
+  if (!session) return;
+  // a view outside the role (typed URL, old bookmark) falls back to the role's home
+  if (!$(`view-${name}`) || !canSeeView(name)) name = ROLE_HOME[session.role];
   const wasOverview = $('view-overview').classList.contains('active');
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === name));
   if (location.hash !== `#${name}`) location.hash = name;
   clearInterval(telemetryTimer);
   telemetryTimer = null;
-  if (name === 'overview' && can('dashboard') && !$('appView').classList.contains('hidden')) {
+  if (name === 'overview' && !$('appView').classList.contains('hidden')) {
     loadTelemetryAlerts();
     telemetryTimer = setInterval(loadTelemetryAlerts, TELEMETRY_REFRESH_MS);
   }
   if (name === 'overview' && !wasOverview) refreshDashboard();
-  // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'payments') loadPayments().then(renderPayments);
-  if (name === 'users') loadUsers().then(renderUsers);
+  if (name === 'client' && !$('appView').classList.contains('hidden')) loadClientDashboard();
+  // Leaflet can't measure a hidden container, so recompute its size once visible.
   if (name === 'hubs' && map.instance) {
     map.instance.invalidateSize();
     if (!map.fitted) fitHubMap();
@@ -276,51 +329,63 @@ function showView(name) {
 }
 
 // ================= API helpers =================
-function authHeaders(extra = {}) {
-  return session?.token ? { ...extra, Authorization: `Bearer ${session.token}` } : extra;
-}
-
-async function apiFetch(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: authHeaders(options.body ? { 'Content-Type': 'application/json' } : {})
-  });
-  if (res.status === 401 && session?.secured) {
-    logout('A sessão expirou ou foi revogada. Volte a entrar.');
-    throw new Error('Sessão terminada.');
-  }
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    if (res.status === 403) throw new Error(err.detail || 'Não tem permissão para esta operação.');
-    throw new Error(err.detail || err.message || `Erro ${res.status}`);
-  }
-  return res;
+function authHeaders() {
+  return session?.mode === 'auth' ? { Authorization: `Bearer ${session.token}` } : {};
 }
 
 async function api(path, options = {}) {
-  const res = await apiFetch(path, options);
+  const headers = { ...authHeaders() };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (!res.ok) {
+    // an expired or revoked token (account disabled, role changed) ends the session
+    if (res.status === 401 && session?.mode === 'auth') {
+      logout('A sua sessão terminou. Entre novamente.');
+    }
+    const body = await res.json().catch(() => ({}));
+    const err = new Error(res.status === 403
+      ? 'Não tem permissão para esta ação.'
+      : body.detail || body.message || `Erro ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return res.status === 204 ? null : res.json();
 }
 
-// Downloads go through fetch so that the bearer token is sent.
-async function download(path) {
-  const res = await apiFetch(path);
-  const name = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'export';
+// Files (CSV/PDF export) need the token too, so they are fetched and saved instead of linked
+async function download(path, fallbackName) {
+  const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(res.status === 403 ? 'Não tem permissão para esta ação.' : `Erro ${res.status}`);
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const name = /filename="?([^";]+)"?/.exec(disposition)?.[1] || fallbackName;
   const url = URL.createObjectURL(await res.blob());
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  URL.revokeObjectURL(url);
 }
 
+const skip = () => Promise.resolve();
+
 async function refreshAll() {
-  // Couriers first: the reservation and payment lists depend on the selected courier.
   if (!session) return;
-  await Promise.all([loadCouriers(), loadCompanies()]);
+  // Couriers first: the reservation and payment lists depend on the selected courier.
+  await Promise.all([can('couriers') ? loadCouriers() : skip(), can('companies') ? loadCompanies() : skip()]);
   renderCouriers();
-  await Promise.all([loadHubs(), loadBikes(), loadBookableBikes(), loadLogs(), loadReservations(), loadTickets(), loadPayments(), loadUsers()]);
-  if (!session) return;   // signed out while loading
+  await Promise.all([
+    can('hubs') ? loadHubs() : skip(),
+    can('bikes') ? loadBikes() : skip(),
+    can('reservations') ? loadBookableBikes() : skip(),
+    can('logs') ? loadLogs() : skip(),
+    can('reservations') ? loadReservations() : skip(),
+    can('tickets') ? loadTickets() : skip(),
+    can('history') ? loadPayments() : skip(),
+    can('users') && session.mode === 'auth' ? loadUsers() : skip(),
+    can('technicians') ? loadTechnicians() : skip(),
+    can('courierPolicy') ? loadCourierPolicy() : skip()
+  ]);
+  if (!session) return; // logged out while loading (e.g. the token expired)
   renderBikes();          // depends on hubs
   renderReservations();   // depends on bikes and couriers
   renderTickets();        // depends on bikes
@@ -328,8 +393,11 @@ async function refreshAll() {
   renderPayments();
   renderCouriers();       // company names and courier counts
   renderStats();
-  renderTechnician();
-  if (can('users')) renderUsers();
+  renderUsers();
+  renderTechnicianOptions();
+  if (isCourier()) renderCourierHome();
+  if (can('tickets')) renderTechnician();
+  if ($('view-client').classList.contains('active')) await loadClientDashboard();
 }
 
 async function safeLoad(fn, label) {
@@ -338,7 +406,6 @@ async function safeLoad(fn, label) {
 
 // ================= Hubs =================
 function loadHubs() {
-  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => {
     state.hubs = await api('/hubs');
     renderHubs();
@@ -482,12 +549,10 @@ const hubName = (id) => state.hubs.find(h => h.id === id)?.name || (id ? `Hub #$
 
 // ================= Bikes =================
 function loadBikes() {
-  if (!can('fleet')) return Promise.resolve();
   return safeLoad(async () => { state.bikes = await api('/bikes'); }, 'e-bikes');
 }
 
 function loadBookableBikes() {
-  if (!can('fleet')) return Promise.resolve();
   return api('/bikes?status=AVAILABLE').then(bikes => { state.bookableBikes = bikes; })
     .catch(err => {
       console.error('Erro a carregar e-bikes disponíveis:', err);
@@ -544,9 +609,13 @@ function renderReservationBikeSelect() {
 }
 
 // ================= Reservations =================
+// The courier whose data is shown: the logged-in courier, or the one chosen in the select (admin)
+function selectedCourierId(selectId) {
+  return isCourier() ? String(session.courierId ?? '') : $(selectId).value;
+}
+
 async function loadReservations() {
-  if (!can('reservations')) return;
-  const courierId = $('reservationCourierId').value;
+  const courierId = selectedCourierId('reservationCourierId');
   try {
     state.reservations = await api(courierId ? `/reservations?courierId=${encodeURIComponent(courierId)}` : '/reservations');
   } catch {
@@ -590,19 +659,39 @@ const DEFECT_LABEL = {
 const PRIORITY_LABEL = { HIGH: 'Alta', MEDIUM: 'Média', LOW: 'Baixa' };
 
 // With a technician filled in, the backend returns that technician's queue (most urgent SLA first).
+// "Only overdue" shows the open tickets past their SLA deadline (US03).
 function loadTickets() {
-  if (!can('tickets')) return Promise.resolve();
   return safeLoad(async () => {
     const technician = $('ticketTechnicianFilter').value.trim();
-    state.tickets = await api(technician
-      ? `/maintenance/tickets?technician=${encodeURIComponent(technician)}`
-      : '/maintenance/tickets');
+    let tickets;
+    if ($('ticketOverdueOnly').checked && can('dashboard')) {
+      tickets = await api('/maintenance/tickets/sla-breaches');
+      if (technician) tickets = tickets.filter(t => (t.technician || '').toLowerCase() === technician.toLowerCase());
+    } else {
+      tickets = await api(technician
+        ? `/maintenance/tickets?technician=${encodeURIComponent(technician)}`
+        : '/maintenance/tickets');
+    }
+    state.tickets = tickets;
   }, 'tickets');
+}
+
+// US03: the technician accounts an operator can assign work orders to
+function loadTechnicians() {
+  return safeLoad(async () => { state.technicians = await api('/operator/technicians'); }, 'técnicos');
+}
+
+function renderTechnicianOptions() {
+  $('technicianOptions').innerHTML = state.technicians
+    .map(t => `<option value="${esc(t.email)}"></option>`).join('');
 }
 
 function renderTickets() {
   const tbody = $('ticketsTableBody');
-  if (!state.tickets.length) return setEmpty(tbody, 5, 'Sem tickets de manutenção.');
+  if (!state.tickets.length) {
+    return setEmpty(tbody, 6, $('ticketOverdueOnly').checked
+      ? 'Nenhum ticket fora do prazo.' : 'Sem tickets de manutenção.');
+  }
 
   const now = new Date();
   tbody.innerHTML = state.tickets.map(t => {
@@ -613,16 +702,19 @@ function renderTickets() {
     const technician = t.status === 'CLOSED'
       ? esc(t.technician || '—')
       : `<div class="inline-assign">
-           <input type="text" class="select-sm" data-assign-input="${t.id}" value="${esc(t.technician || '')}" placeholder="Técnico">
+           <input type="text" class="select-sm" list="technicianOptions" data-assign-input="${t.id}" value="${esc(t.technician || '')}" placeholder="Técnico" aria-label="Técnico do ticket #${t.id}">
            <button class="btn btn-sm" data-assign="${t.id}">${t.technician ? 'Reatribuir' : 'Atribuir'}</button>
          </div>`;
+    const close = t.status === 'CLOSED' ? ''
+      : `<button class="btn btn-sm" data-ticket-close="${t.id}">Fechar</button>`;
     return `
       <tr>
         <td><strong>#${t.id}</strong> ${bike ? esc(bike.serialNumber) : `Bike #${t.bikeId}`}<div class="sub">${esc(t.description)}</div></td>
         <td>${DEFECT_LABEL[t.defectCategory] || '—'}<div class="sub">Prioridade ${PRIORITY_LABEL[t.priority] || t.priority}</div></td>
         <td class="${overdue ? 'low' : ''}">${deadline ? deadline.toLocaleString('pt-PT') : '—'}${overdue ? ' (em atraso)' : ''}</td>
-        <td><span class="badge ${st.cls}">${st.label}</span></td>
+        <td><span class="badge ${st.cls}">${st.label}</span>${t.resolution ? `<div class="sub">${esc(t.resolution)}</div>` : ''}</td>
         <td>${technician}</td>
+        <td class="actions">${close}</td>
       </tr>`;
   }).join('');
 }
@@ -640,7 +732,6 @@ function renderTicketBikeSelect() {
 
 // ================= Logs =================
 function loadLogs() {
-  if (!can('logs')) return Promise.resolve();
   return safeLoad(async () => {
     const type = $('logTypeFilter').value;
     state.logs = await api(type ? `/inventory/logs?type=${type}` : '/inventory/logs');
@@ -814,6 +905,10 @@ function setupForms() {
     await loadTickets();
     renderTickets();
   });
+  $('ticketOverdueOnly').addEventListener('change', async () => {
+    await loadTickets();
+    renderTickets();
+  });
 
   $('hubSearchForm').addEventListener('submit', searchHubs);
 
@@ -867,6 +962,10 @@ function setupForms() {
   });
 
   $('kpiCompany').addEventListener('change', loadClientDashboard);
+  $('kpiPolicyBtn').addEventListener('click', async () => {
+    const companyId = await clientCompanyId();
+    if (companyId) openCompanyPolicy(Number(companyId));
+  });
   $('kpiFilterForm').addEventListener('submit', (e) => { e.preventDefault(); loadClientDashboard(); });
 
   $('paymentCourierId').addEventListener('change', reloadHistory);
@@ -882,11 +981,15 @@ function setupForms() {
     $('historyTo').value = '';
     reloadHistory();
   });
-  document.querySelectorAll('[data-export]').forEach(btn => btn.addEventListener('click', () => {
-    const courierId = $('paymentCourierId').value;
+  document.querySelectorAll('[data-export]').forEach(btn => btn.addEventListener('click', async () => {
+    const courierId = selectedCourierId('paymentCourierId');
     if (!courierId) return toast('Escolha um estafeta.', 'error');
-    download(`/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`)
-      .catch(err => toast(err.message, 'error'));
+    try {
+      await download(`/couriers/${encodeURIComponent(courierId)}/history/export?${historyQuery({ format: btn.dataset.export })}`,
+        `historico.${btn.dataset.export}`);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   }));
   // A trip row expands to show each of its charges (DEC-29)
   $('paymentsTableBody').addEventListener('click', (e) => {
@@ -992,12 +1095,14 @@ async function runAction(fn) {
 }
 
 // ================= Technician workspace (US04) =================
+// A logged-in technician works under their account's email (the API enforces it); the demo
+// technician under the name chosen at login; an admin types whose queue to see.
 function technicianName() {
+  if (hasRole('TECHNICIAN')) return session.mode === 'auth' ? session.email : session.technician;
   return $('technicianName').value.trim();
 }
 
 async function renderTechnician() {
-  if (!can('tickets')) return;
   const tbody = $('technicianTableBody');
   const name = technicianName();
   if (!name) return setEmpty(tbody, 5, 'Indique o seu nome para ver as tarefas.');
@@ -1007,7 +1112,7 @@ async function renderTechnician() {
   } catch (err) {
     return toast(err.message, 'error');
   }
-  tickets = tickets.filter(t => t.status !== 'CLOSED');   // backend order: most urgent SLA first
+  tickets = tickets.filter(t => t.status !== 'CLOSED');   // backend order: most urgent SLA first (US04)
   if (!tickets.length) return setEmpty(tbody, 5, 'Sem tarefas atribuídas.');
   const now = new Date();
   tbody.innerHTML = tickets.map(t => {
@@ -1048,7 +1153,7 @@ function askCompletion() {
 }
 
 function setupTechnician() {
-  if (session?.role !== 'TECHNICIAN') $('technicianName').value = localStorage.getItem('technicianName') || '';
+  $('technicianName').value = localStorage.getItem('technicianName') || '';
   $('technicianName').addEventListener('change', () => {
     localStorage.setItem('technicianName', technicianName());
     renderTechnician();
@@ -1154,7 +1259,17 @@ function setupTableActions() {
     }
   });
 
-  $('ticketsTableBody').addEventListener('click', (e) => {
+  $('ticketsTableBody').addEventListener('click', async (e) => {
+    const closeBtn = e.target.closest('[data-ticket-close]');
+    if (closeBtn) {
+      const id = closeBtn.dataset.ticketClose;
+      const resolution = await askText(`Fechar ticket #${id}`, 'Resolução');
+      if (!resolution) return;
+      return runAction(async () => {
+        await api(`/maintenance/tickets/${id}/close?resolution=${encodeURIComponent(resolution)}`, { method: 'POST' });
+        toast(`Ticket #${id} fechado.`, 'success');
+      });
+    }
     const btn = e.target.closest('[data-assign]');
     if (!btn) return;
     const id = btn.dataset.assign;
@@ -1180,6 +1295,17 @@ function setupTableActions() {
   $('nearbyHubsTableBody').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-hub-id]');
     if (btn) loadHubBikes(btn.dataset.hubId, btn.dataset.hubName);
+  });
+
+  // US09 / US10 (path B): the courier reserves a bike, or starts using it straight away
+  $('hubBikesTableBody').addEventListener('click', async (e) => {
+    const reserve = e.target.closest('[data-bike-reserve]');
+    const use = e.target.closest('[data-bike-use]');
+    if (reserve) {
+      await courierReserve(Number(reserve.dataset.bikeReserve), reserve.dataset.serial);
+    } else if (use) {
+      await courierUseNow(Number(use.dataset.bikeUse), use.dataset.serial);
+    }
   });
 }
 
@@ -1210,17 +1336,25 @@ async function searchHubs(e) {
   }
 }
 
+// US08: only bikes that can be booked now (battery, state, company eligibility), highest battery first
 async function loadHubBikes(hubId, name) {
   $('hubBikesTitle').textContent = `E-Bikes em ${name}`;
+  $('hubBikesTitle').dataset.hubId = hubId;
+  $('hubBikesTitle').dataset.hubName = name;
   const tbody = $('hubBikesTableBody');
   try {
-    const bikes = await api(`/hubs/${hubId}/bikes`);
-    if (!bikes.length) return setEmpty(tbody, 3, 'Sem e-bikes disponíveis neste hub.');
+    const query = isCourier() && session.courierId != null ? `?courierId=${encodeURIComponent(session.courierId)}` : '';
+    const bikes = await api(`/hubs/${hubId}/bikes${query}`);
+    if (!bikes.length) return setEmpty(tbody, 4, 'Sem e-bikes disponíveis neste hub.');
     tbody.innerHTML = bikes.map(b => `
       <tr>
         <td><strong>${esc(b.serialNumber)}</strong><div class="sub">${esc(b.model)}</div></td>
         <td>${b.cargoCapacityKg} kg</td>
         <td>${b.batteryLevel}%</td>
+        <td class="actions">${isCourier() ? `
+          <button class="btn btn-sm btn-primary" data-bike-reserve="${b.id}" data-serial="${esc(b.serialNumber)}">Reservar</button>
+          <button class="btn btn-sm" data-bike-use="${b.id}" data-serial="${esc(b.serialNumber)}">Usar agora</button>` : ''}
+        </td>
       </tr>`).join('');
   } catch (err) {
     toast(err.message, 'error');
@@ -1229,22 +1363,10 @@ async function loadHubBikes(hubId, name) {
 
 // ================= Couriers & companies =================
 function loadCouriers() {
-  if (!can('couriers')) return Promise.resolve();
-  return safeLoad(async () => {
-    // A courier may only read their own profile.
-    state.couriers = session.role === 'COURIER'
-      ? [await api(`/couriers/${encodeURIComponent(session.courierId)}`)]
-      : await api('/couriers');
-  }, 'estafetas');
+  return safeLoad(async () => { state.couriers = await api('/couriers'); }, 'estafetas');
 }
 
 function loadCompanies() {
-  if (!can('companies')) return Promise.resolve();
-  if (session.role === 'COMPANY_MANAGER') {
-    // Managers cannot list companies; they only manage the one linked to their account.
-    state.companies = [{ id: session.companyId, name: 'A minha empresa' }];
-    return Promise.resolve();
-  }
   return safeLoad(async () => { state.companies = await api('/companies'); }, 'empresas');
 }
 
@@ -1282,90 +1404,16 @@ function renderCouriers() {
       <td>${state.couriers.filter(x => x.companyId === c.id).length}</td>
       <td class="actions">
         <button class="btn btn-sm" data-company-policy="${c.id}">Política</button>
-        ${session?.role === 'ADMIN' ? `<button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>` : ''}
+        <button class="btn btn-sm btn-danger" data-company-delete="${c.id}">Apagar</button>
       </td>
     </tr>`).join('');
-}
-
-// ================= User accounts (US14, admin only) =================
-function loadUsers() {
-  if (!can('users') || !session.secured) { state.users = []; return Promise.resolve(); }
-  return safeLoad(async () => { state.users = await api('/admin/users'); }, 'utilizadores');
-}
-
-function renderUsers() {
-  fillSelect('userAccountCourier', state.couriers.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
-  fillSelect('userAccountCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
-  const tbody = $('usersTableBody');
-  if (!session?.secured) return setEmpty(tbody, 5, 'A autenticação está desativada neste ambiente.');
-  if (!state.users.length) return setEmpty(tbody, 5, 'Sem contas.');
-  tbody.innerHTML = state.users.map(u => {
-    const link = u.courierId ? `Estafeta: ${esc(courierName(u.courierId))}`
-      : u.companyId ? `Empresa: ${esc(companyName(u.companyId))}` : '—';
-    const self = u.email === session.email;
-    return `
-      <tr>
-        <td><strong>${esc(u.email)}</strong><div class="sub">#${u.id}</div></td>
-        <td>${esc(ROLE_LABEL[u.role] || u.role)}</td>
-        <td>${link}</td>
-        <td><span class="badge ${u.enabled ? 'badge-success' : 'badge-danger'}">${u.enabled ? 'Ativa' : 'Desativada'}</span></td>
-        <td class="actions">
-          <button class="btn btn-sm" data-user-password="${u.id}">Repor palavra-passe</button>
-          ${self ? '' : `<button class="btn btn-sm ${u.enabled ? 'btn-danger' : ''}" data-user-toggle="${u.id}" data-enabled="${u.enabled}">${u.enabled ? 'Desativar' : 'Ativar'}</button>`}
-        </td>
-      </tr>`;
-  }).join('');
-}
-
-function setupUsers() {
-  const syncLinkFields = () => {
-    const role = $('userAccountRole').value;
-    $('userAccountCourierField').classList.toggle('hidden', role !== 'COURIER');
-    $('userAccountCompanyField').classList.toggle('hidden', role !== 'COMPANY_MANAGER');
-  };
-  $('userAccountRole').addEventListener('change', syncLinkFields);
-  $('createUserForm').addEventListener('reset', () => setTimeout(syncLinkFields));
-  syncLinkFields();
-
-  handleForm('createUserForm', async () => {
-    const role = $('userAccountRole').value;
-    const payload = {
-      email: $('userAccountEmail').value.trim(),
-      password: $('userAccountPassword').value,
-      role,
-      courierId: role === 'COURIER' ? integerOrNull($('userAccountCourier').value) : null,
-      companyId: role === 'COMPANY_MANAGER' ? integerOrNull($('userAccountCompany').value) : null
-    };
-    await api('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
-    toast('Conta criada.', 'success');
-  });
-
-  $('usersTableBody').addEventListener('click', async (e) => {
-    const btn = e.target.closest('button');
-    if (!btn) return;
-    let body;
-    if (btn.dataset.userToggle) {
-      body = { enabled: btn.dataset.enabled !== 'true' };
-    } else if (btn.dataset.userPassword) {
-      const password = await askText('Repor palavra-passe', 'Nova palavra-passe');
-      if (!password) return;
-      body = { password };
-    } else {
-      return;
-    }
-    const id = btn.dataset.userToggle || btn.dataset.userPassword;
-    runAction(async () => {
-      await api(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
-      toast('Conta atualizada.', 'success');
-    });
-  });
 }
 
 // ================= History (US 12) =================
 // Trips (completed sessions) with their itemized charges, the session in use and the owed amount.
 async function loadPayments() {
   if (!can('history')) return;
-  const courierId = $('paymentCourierId').value;
+  const courierId = selectedCourierId('paymentCourierId');
   if (!courierId) { state.history = null; return; }
   try {
     state.history = await api(`/couriers/${encodeURIComponent(courierId)}/history?${historyQuery()}`);
@@ -1449,11 +1497,18 @@ function localDate(d) {
 // ================= Client dashboard: KPIs and SLA (US07) =================
 let kpiRequest = 0;
 
-async function loadClientDashboard() {
+// The company shown: the manager's own, or the one an admin picks
+async function clientCompanyId() {
+  if (hasRole('COMPANY_MANAGER')) return session.companyId == null ? '' : String(session.companyId);
   // The view can be opened before the companies have been loaded
   if (!state.companies.length) await loadCompanies();
   fillSelect('kpiCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
-  const companyId = $('kpiCompany').value;
+  return $('kpiCompany').value;
+}
+
+async function loadClientDashboard() {
+  const companyId = await clientCompanyId();
+  $('kpiPolicyBtn').disabled = !companyId;
   if (!companyId) return clearClientDashboard('Ainda não existem empresas.');
 
   const params = new URLSearchParams();
@@ -1513,12 +1568,13 @@ function fmtMillis(ms) {
 
 // ================= Company policy (US13) =================
 async function openCompanyPolicy(companyId) {
+  // a company manager cannot list companies, so their own is named generically
   const company = state.companies.find(c => c.id === companyId);
-  if (!company) return;
+  if (!company && !hasRole('COMPANY_MANAGER')) return;
   try {
     const policy = await api(`/companies/${companyId}/policy`);
     $('companyPolicyForm').dataset.companyId = companyId;
-    $('companyPolicyTitle').textContent = `Política de ${company.name}`;
+    $('companyPolicyTitle').textContent = company ? `Política de ${company.name}` : 'Política da sua empresa';
     setPolicyField('cpDuration', 'cpDurationCurrent', policy.configuredMaxUsageDurationMinutes,
       policy.maxUsageDurationMinutes, 'min');
     setPolicyField('cpDeposit', 'cpDepositCurrent', policy.configuredDepositAmount,
@@ -1540,6 +1596,274 @@ function setPolicyField(inputId, currentId, configuredValue, effectiveValue, uni
   $(currentId).textContent = configuredValue == null
     ? `Em vigor: ${displayedValue} (padrão da plataforma)`
     : `Em vigor: ${displayedValue} (valor da empresa)`;
+}
+
+// ================= Courier web app (ECO-48: US08–US12, US15) =================
+function loadCourierPolicy() {
+  return safeLoad(async () => {
+    state.courierPolicy = await api(`/couriers/${encodeURIComponent(session.courierId)}/policy`);
+  }, 'regras do estafeta');
+}
+
+// The reservation or session the courier has now (at most one, DEC-4)
+const courierActive = () =>
+  state.reservations.find(r => r.status === 'IN_USE') || state.reservations.find(r => r.status === 'RESERVED');
+
+function depositText() {
+  const p = state.courierPolicy;
+  if (!p) return '';
+  return p.depositRequired
+    ? `Ao iniciar a utilização é cobrada uma caução de ${fmtMoney(p.depositAmount)}, devolvida quando entregar a e-bike.`
+    : 'A sua empresa não exige caução.';
+}
+
+function renderCourierHome() {
+  renderCourierRules();
+  const box = $('courierCurrent');
+  const active = courierActive();
+  if (!active) {
+    box.innerHTML = `
+      <p>Não tem nenhuma reserva nem utilização em curso.</p>
+      <div><button class="btn btn-primary" data-view-link="finder">Encontrar uma e-bike</button></div>`;
+  } else {
+    const bike = state.bikes.find(b => b.id === active.bikeId);
+    const what = `<strong>${esc(bike?.serialNumber || `E-bike #${active.bikeId}`)}</strong>`
+      + (bike ? ` <span class="sub">${esc(bike.model)} · bateria ${bike.batteryLevel}%</span>` : '');
+    if (active.status === 'RESERVED') {
+      box.innerHTML = `
+        <div><span class="badge badge-warning">Reservada</span> ${what}</div>
+        <p>Hub de recolha: <strong>${esc(hubName(active.startHubId))}</strong></p>
+        <p class="countdown">Tem <strong id="holdCountdown" data-until="${esc(active.holdExpiresAt || '')}">—</strong>
+          para iniciar a utilização no hub; depois a reserva expira e a e-bike fica livre.</p>
+        <p class="sub">${esc(depositText())}</p>
+        <div class="button-row">
+          <button class="btn btn-primary" data-courier-start="${active.id}">Iniciar utilização</button>
+          <button class="btn btn-danger" data-courier-cancel="${active.id}">Cancelar reserva</button>
+        </div>`;
+    } else {
+      const limit = usageLimit(active);
+      box.innerHTML = `
+        <div><span class="badge badge-info">Em utilização</span> ${what}</div>
+        <p>Desde ${fmtDateTime(active.actualStart)} · <strong id="usageElapsed" data-since="${esc(active.actualStart)}">—</strong></p>
+        ${limit ? `<p class="sub">Devolva até <strong>${fmtDateTime(limit.toISOString())}</strong>; depois disso aplica-se
+          uma penalização de ${fmtMoney(state.courierPolicy.overtimeRatePerMinute)} por minuto.</p>` : ''}
+        <div class="button-row">
+          <button class="btn btn-primary" data-courier-return="${active.bikeId}">Devolver num hub</button>
+        </div>`;
+    }
+  }
+  renderCourierReservations();
+  startCountdown();
+}
+
+// US13/US16: when the usage limit ends; past it the overtime penalty applies
+function usageLimit(use) {
+  const p = state.courierPolicy;
+  if (!p || !use.actualStart) return null;
+  return new Date(new Date(use.actualStart).getTime() + p.maxUsageDurationMinutes * 60000);
+}
+
+function renderCourierRules() {
+  const p = state.courierPolicy;
+  if (!p) return;
+  $('courierRules').innerHTML = `
+    <div class="stat"><span class="stat-label">Bateria mínima</span><span class="stat-value">${p.minBatteryLevel}%</span></div>
+    <div class="stat"><span class="stat-label">Caução</span><span class="stat-value">${p.depositRequired ? fmtMoney(p.depositAmount) : '—'}</span></div>
+    <div class="stat"><span class="stat-label">Duração máxima</span><span class="stat-value">${fmtMinutes(p.maxUsageDurationMinutes)}</span></div>
+    <div class="stat"><span class="stat-label">Penalização</span><span class="stat-value">${fmtMoney(p.overtimeRatePerMinute)}/min</span></div>
+    <div class="stat"><span class="stat-label">Reserva válida</span><span class="stat-value">${p.holdDurationMinutes} min</span></div>`;
+  $('finderPolicyNote').textContent = `Só aparecem e-bikes com bateria de pelo menos ${p.minBatteryLevel}% `
+    + 'que a sua empresa autoriza.';
+}
+
+function renderCourierReservations() {
+  const tbody = $('courierReservationsBody');
+  const recent = state.reservations.slice(0, 5);
+  if (!recent.length) return setEmpty(tbody, 4, 'Ainda não fez nenhuma reserva.');
+  tbody.innerHTML = recent.map(r => {
+    const st = RESERVATION_STATUS[r.status] || { label: r.status, cls: '' };
+    const bike = state.bikes.find(b => b.id === r.bikeId);
+    return `<tr>
+      <td>#${r.id}</td>
+      <td>${esc(bike?.serialNumber || `E-bike #${r.bikeId}`)}</td>
+      <td>${fmtDateTime(r.actualStart || r.plannedStart)}</td>
+      <td><span class="badge ${st.cls}">${st.label}</span></td>
+    </tr>`;
+  }).join('');
+}
+
+// Ticks the hold countdown (US09) and the usage time once a second
+function startCountdown() {
+  clearInterval(countdownTimer);
+  countdownTimer = null;
+  const tick = () => {
+    const hold = $('holdCountdown');
+    const elapsed = $('usageElapsed');
+    if (hold && hold.isConnected && hold.dataset.until) {
+      const left = new Date(hold.dataset.until) - new Date();
+      if (left <= 0) {
+        hold.textContent = '0:00';
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        // the server expires holds periodically; refresh shortly after to show it
+        setTimeout(() => { if (session) refreshAll(); }, 5000);
+        return;
+      }
+      hold.textContent = fmtClock(left);
+    }
+    if (elapsed && elapsed.isConnected) {
+      elapsed.textContent = `${fmtClock(new Date() - new Date(elapsed.dataset.since))} de utilização`;
+    }
+  };
+  if ($('holdCountdown') || $('usageElapsed')) {
+    tick();
+    countdownTimer = setInterval(tick, 1000);
+  }
+}
+
+// BR8/US15: a refused deposit means the session did not start
+function courierError(err) {
+  if (/deposit/i.test(err.message)) {
+    return 'O pagamento da caução foi recusado, por isso a utilização não foi iniciada. Consulte o histórico de cobranças.';
+  }
+  return err.message;
+}
+
+async function courierAction(fn, nextView) {
+  try {
+    await fn();
+    await refreshAll();
+    if (nextView) showView(nextView);
+  } catch (err) {
+    toast(courierError(err), 'error');
+    await refreshAll();
+  }
+}
+
+async function courierReserve(bikeId, serial) {
+  await courierAction(async () => {
+    const r = await api('/reservations', {
+      method: 'POST', body: JSON.stringify({ courierId: session.courierId, bikeId })
+    });
+    const minutes = r.holdExpiresAt ? Math.max(1, Math.round((new Date(r.holdExpiresAt) - new Date()) / 60000)) : null;
+    toast(`E-bike ${serial} reservada${minutes ? ` durante ${minutes} min` : ''}.`, 'success');
+  }, 'courier');
+}
+
+async function courierUseNow(bikeId, serial) {
+  const ok = await askConfirm('Usar agora', `Iniciar já a utilização da e-bike ${serial}? ${depositText()}`, 'Iniciar');
+  if (!ok) return;
+  await courierAction(async () => {
+    await api('/reservations/immediate', {
+      method: 'POST', body: JSON.stringify({ courierId: session.courierId, bikeId })
+    });
+    toast(`Utilização da e-bike ${serial} iniciada. A e-bike está desbloqueada.`, 'success');
+  }, 'courier');
+}
+
+function setupCourier() {
+  $('courierCurrent').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.courierStart) {
+      const ok = await askConfirm('Iniciar utilização', `Está no hub junto da e-bike? ${depositText()}`, 'Iniciar');
+      if (!ok) return;
+      await courierAction(async () => {
+        await api(`/reservations/${btn.dataset.courierStart}/start?courierId=${encodeURIComponent(session.courierId)}`,
+          { method: 'POST' });
+        toast('Utilização iniciada. A e-bike está desbloqueada.', 'success');
+      });
+    } else if (btn.dataset.courierCancel) {
+      const ok = await askConfirm('Cancelar reserva', 'Cancelar a reserva? A e-bike fica livre para outros estafetas.', 'Cancelar reserva');
+      if (!ok) return;
+      await courierAction(async () => {
+        await api(`/reservations/${btn.dataset.courierCancel}/cancel`, { method: 'POST' });
+        toast('Reserva cancelada.', 'success');
+      });
+    } else if (btn.dataset.courierReturn) {
+      openReturn(Number(btn.dataset.courierReturn));
+    }
+  });
+}
+
+// ================= Administration: accounts and roles (ECO-49: US14) =================
+function loadUsers() {
+  return safeLoad(async () => { state.users = await api('/admin/users'); }, 'utilizadores');
+}
+
+function renderUsers() {
+  if (!can('users')) return;
+  fillSelect('userCourier', state.couriers.map(c =>
+    `<option value="${c.id}">${esc(c.name)} · ${esc(companyName(c.companyId))}</option>`).join(''));
+  fillSelect('userCompany', state.companies.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join(''));
+  const tbody = $('usersTableBody');
+  if (!state.users.length) return setEmpty(tbody, 5, 'Sem contas.');
+  tbody.innerHTML = state.users.map(u => {
+    const link = u.courierId != null ? `Estafeta ${esc(courierName(u.courierId))}`
+      : u.companyId != null ? `Empresa ${esc(companyName(u.companyId))}` : '—';
+    const self = session.mode === 'auth' && u.email === session.email;
+    return `<tr>
+      <td><strong>${esc(u.email)}</strong>${self ? ' <span class="sub">(a sua conta)</span>' : ''}</td>
+      <td>${esc(ROLE_LABEL[u.role] || u.role)}</td>
+      <td>${link}</td>
+      <td><span class="badge ${u.enabled ? 'badge-success' : 'badge-danger'}">${u.enabled ? 'Ativa' : 'Desativada'}</span></td>
+      <td class="actions">
+        <button class="btn btn-sm" data-user-password="${u.id}" data-email="${esc(u.email)}">Nova palavra-passe</button>
+        ${u.enabled
+          ? `<button class="btn btn-sm btn-danger" data-user-enable="false" data-id="${u.id}" data-email="${esc(u.email)}">Desativar</button>`
+          : `<button class="btn btn-sm" data-user-enable="true" data-id="${u.id}" data-email="${esc(u.email)}">Ativar</button>`}
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function renderUserLinkFields() {
+  const role = $('userRoleInput').value;
+  $('userCourierField').classList.toggle('hidden', role !== 'COURIER');
+  $('userCompanyField').classList.toggle('hidden', role !== 'COMPANY_MANAGER');
+}
+
+function setupUsers() {
+  $('userRoleInput').addEventListener('change', renderUserLinkFields);
+  renderUserLinkFields();
+
+  handleForm('createUserForm', async () => {
+    const role = $('userRoleInput').value;
+    const payload = {
+      email: $('userEmailInput').value.trim(),
+      password: $('userPassword').value,
+      role,
+      courierId: role === 'COURIER' ? integerOrNull($('userCourier').value) : null,
+      companyId: role === 'COMPANY_MANAGER' ? integerOrNull($('userCompany').value) : null
+    };
+    if (role === 'COURIER' && payload.courierId == null) throw new Error('Escolha o estafeta desta conta.');
+    if (role === 'COMPANY_MANAGER' && payload.companyId == null) throw new Error('Escolha a empresa desta conta.');
+    const account = await api('/admin/users', { method: 'POST', body: JSON.stringify(payload) });
+    toast(`Conta ${account.email} criada (${ROLE_LABEL[account.role]}).`, 'success');
+    $('userFormCard').classList.add('hidden');
+  });
+  $('createUserForm').addEventListener('reset', () => setTimeout(renderUserLinkFields));
+
+  $('usersTableBody').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.userPassword) {
+      const password = await askText(`Nova palavra-passe para ${btn.dataset.email}`, 'Palavra-passe', 'password');
+      if (!password) return;
+      runAction(async () => {
+        await api(`/admin/users/${btn.dataset.userPassword}`, { method: 'PATCH', body: JSON.stringify({ password }) });
+        toast('Palavra-passe alterada.', 'success');
+      });
+    } else if (btn.dataset.userEnable) {
+      const enable = btn.dataset.userEnable === 'true';
+      if (!enable && !await askConfirm('Desativar conta',
+        `Desativar a conta ${btn.dataset.email}? A pessoa deixa de conseguir entrar.`, 'Desativar')) return;
+      runAction(async () => {
+        await api(`/admin/users/${btn.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: enable }) });
+        toast(enable ? 'Conta ativada.' : 'Conta desativada.', 'success');
+      });
+    }
+  });
 }
 
 // ================= Edit dialogs =================
@@ -1586,11 +1910,25 @@ function openHubEdit(id) {
   $('hubEditDialog').showModal();
 }
 
+// Yes/no dialog; resolves to true when confirmed.
+function askConfirm(title, message, okLabel = 'Confirmar') {
+  const dialog = $('confirmDialog');
+  $('confirmTitle').textContent = title;
+  $('confirmMessage').textContent = message;
+  $('confirmOk').textContent = okLabel;
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+    dialog.returnValue = 'cancel';
+    dialog.showModal();
+  });
+}
+
 // Small reusable "type a value" dialog; resolves to the text, or null if cancelled.
-function askText(title, label) {
+function askText(title, label, type = 'text') {
   const dialog = $('promptDialog');
   $('promptTitle').textContent = title;
   $('promptLabel').textContent = label;
+  $('promptInput').type = type;
   $('promptInput').value = '';
   return new Promise(resolve => {
     dialog.addEventListener('close', () => {
@@ -1621,6 +1959,22 @@ function fmtTime(iso) {
 
 function fmtDateTime(iso) {
   return iso ? new Date(iso).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '—';
+}
+
+// m:ss, or h:mm:ss past an hour
+function fmtClock(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+function fmtMinutes(minutes) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (!h) return `${m} min`;
+  return m ? `${h} h ${m} min` : `${h} h`;
 }
 
 function numOrNull(v) {

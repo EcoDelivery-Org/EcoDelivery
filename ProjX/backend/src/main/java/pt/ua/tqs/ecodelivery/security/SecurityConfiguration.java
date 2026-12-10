@@ -49,9 +49,9 @@ public class SecurityConfiguration {
             http.authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
         } else {
             http.authorizeHttpRequests(requests -> requests
-                    .requestMatchers("/api/auth/login", "/api/auth/status", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
-                            "/actuator/health", "/", "/index.html", "/app.js", "/style.css", "/logo.png",
-                            "/favicon.ico", "/assets/**")
+                    .requestMatchers("/api/auth/login", "/api/auth/mode", "/api/auth/status", "/v3/api-docs/**",
+                            "/swagger-ui/**", "/swagger-ui.html", "/actuator/health", "/", "/index.html", "/app.js",
+                            "/style.css", "/logo.png", "/favicon.ico", "/assets/**")
                         .permitAll()
                     // the producer authenticates with its own key, checked by TelemetryController
                     .requestMatchers(HttpMethod.POST, "/api/telemetry").permitAll()
@@ -76,6 +76,9 @@ public class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers("/api/companies/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*/history/**")
+                        .hasAnyRole("ADMIN", "COURIER", "COMPANY_MANAGER")
+                    // the rules a courier sees before reserving (US15 deposit, US13 limits)
+                    .requestMatchers(HttpMethod.GET, "/api/couriers/*/policy")
                         .hasAnyRole("ADMIN", "COURIER", "COMPANY_MANAGER")
                     .requestMatchers(HttpMethod.GET, "/api/couriers")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
