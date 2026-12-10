@@ -143,6 +143,8 @@ class VehicleReservationSteps {
         heldByOther.setPlannedStart(at(fromHour, fromMinute));
         heldByOther.setPlannedEnd(at(toHour, toMinute));
         heldByOther.setStatus(ReservationStatus.RESERVED);
+        // as in the real system: another courier's hold locks the bicycle
+        bike.setStatus(BikeStatus.RESERVED);
     }
 
     @Given("the courier holds a reservation from {int}:{int} to {int}:{int}")
