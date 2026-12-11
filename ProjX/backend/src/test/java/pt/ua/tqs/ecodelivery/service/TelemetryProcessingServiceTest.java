@@ -46,6 +46,7 @@ class TelemetryProcessingServiceTest {
     void updatesAllReportedFieldsWithoutChangingLifecycle() {
         Hub hub = new Hub();
         hub.setId(2L);
+        hub.setCapacity(10);
         when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
         when(hubs.findById(2L)).thenReturn(Optional.of(hub));
         service.ingest(reading(75, 2L, false, true, TIME));
@@ -57,6 +58,42 @@ class TelemetryProcessingServiceTest {
         assertThat(bike.getStatus()).isEqualTo(BikeStatus.RETIRED);
         assertThat(bike.isActive()).isFalse();
         verify(bikes).save(bike);
+    }
+
+    @Test
+    void BR5_readingThatPlacesTheBikeAtAFullHubKeepsItsPositionButUpdatesTheRest() {
+        Hub current = new Hub();
+        current.setId(1L);
+        bike.setCurrentHub(current);
+        Hub full = new Hub();
+        full.setId(2L);
+        full.setCapacity(3);
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        when(hubs.findById(2L)).thenReturn(Optional.of(full));
+        when(bikes.countByCurrentHubId(2L)).thenReturn(3L);
+
+        service.ingest(reading(65, 2L, true, false, TIME));
+
+        assertThat(bike.getCurrentHub()).isSameAs(current);
+        assertThat(bike.getBatteryLevel()).isEqualTo(65);
+        assertThat(bike.getLastTelemetryTimestamp()).isEqualTo(TIME);
+        verify(hubs).lockById(2L);
+        verify(bikes).save(bike);
+    }
+
+    @Test
+    void BR5_aBikeAlreadyAtAFullHubStaysThere() {
+        Hub full = new Hub();
+        full.setId(2L);
+        full.setCapacity(3);
+        bike.setCurrentHub(full);
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        when(hubs.findById(2L)).thenReturn(Optional.of(full));
+
+        service.ingest(reading(65, 2L, true, false, TIME));
+
+        assertThat(bike.getCurrentHub()).isSameAs(full);
+        verify(bikes, never()).countByCurrentHubId(2L);
     }
 
     @Test

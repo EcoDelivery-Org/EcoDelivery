@@ -71,17 +71,24 @@ Feature: Vehicle reservation and temporal hold
     Then the reservation is refused
 
   @BR3
-  Scenario Outline: Reservation windows of the same bicycle cannot overlap
-    Given another courier holds the bicycle from 11:00 to 12:00
-    When the courier reserves the bicycle from <start> for <minutes> minutes
+  Scenario: A bicycle held by another courier cannot be reserved
+    Given another courier holds the bicycle from 10:00 to 10:15
+    When the courier reserves the bicycle with the default hold
+    Then the reservation is refused
+    And the reserved bicycle state is RESERVED
+
+  @DEC5
+  Scenario Outline: A reservation must start within the start window
+    When the courier reserves the bicycle from <start> for 30 minutes
     Then the reservation is <outcome>
+    And the reserved bicycle state is <state>
 
     Examples:
-      | start | minutes | outcome   |
-      | 10:30 | 60      | refused   |
-      | 11:30 | 60      | refused   |
-      | 10:00 | 30      | confirmed |
-      | 12:30 | 60      | confirmed |
+      | start | outcome   | state     |
+      | 10:00 | confirmed | RESERVED  |
+      | 10:15 | confirmed | RESERVED  |
+      | 10:16 | refused   | AVAILABLE |
+      | 14:00 | refused   | AVAILABLE |
 
   @DEC1
   Scenario Outline: A reservation cannot exceed the maximum duration

@@ -25,6 +25,10 @@ public class PolicyService {
     private final Duration holdDuration;
     private final BigDecimal maxOwedAmount;
 
+    /** US11: whether a courier ending their own session must send the bike's position (geofence). */
+    @Value("${ecodelivery.policy.require-courier-return-position:false}")
+    private boolean courierReturnPositionRequired;
+
     @Autowired
     public PolicyService(@Value("${ecodelivery.policy.min-battery-level}") int minBatteryLevel,
                          @Value("${ecodelivery.policy.max-reservation-duration}") Duration maxReservationDuration,
@@ -138,5 +142,13 @@ public class PolicyService {
 
     public BigDecimal getMaxOwedAmount() {
         return maxOwedAmount;
+    }
+
+    public boolean isCourierReturnPositionRequired() {
+        return courierReturnPositionRequired;
+    }
+
+    public void setCourierReturnPositionRequired(boolean required) {
+        this.courierReturnPositionRequired = required;
     }
 }

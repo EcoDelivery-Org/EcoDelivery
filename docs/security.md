@@ -1,6 +1,6 @@
 # US14: Authentication and Access Control
 
-Security is enabled by default in Docker Compose (`ProjX/docker-compose.yml`). A backend started directly (`mvn spring-boot:run`) and the test suite keep it disabled unless `ECODELIVERY_SECURITY_ENABLED=true` is set, so the other user stories' tests are unaffected.
+Security is enabled by default: in Docker Compose (`ProjX/docker-compose.yml` and `ProjX/docker-compose.deploy.yml`) and in a backend started directly (`mvn spring-boot:run`, `java -jar`). With security enabled the backend refuses to start without `ECODELIVERY_JWT_SECRET` (32+ bytes). For local development without accounts, set `ECODELIVERY_SECURITY_ENABLED=false` explicitly. The test suite disables it in `src/test/resources/application.yml`, so the other user stories' tests are unaffected; the security tests enable it themselves.
 
 ## Enable the API security layer
 

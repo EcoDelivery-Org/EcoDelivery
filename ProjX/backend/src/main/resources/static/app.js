@@ -1035,12 +1035,17 @@ function setupForms() {
 
   // US11: the same call a hub's dock makes when the bike is docked there
   handleForm('returnForm', async () => {
+    const body = {
+      bikeId: Number($('returnForm').dataset.bikeId),
+      batteryLevel: parseInt($('returnBattery').value, 10)
+    };
+    // US11: when the policy requires it, a courier's return carries the position for the geofence
+    if (state.courierPolicy?.returnPositionRequired) {
+      Object.assign(body, await currentPosition());
+    }
     await api(`/hubs/${$('returnHub').value}/docked`, {
       method: 'POST',
-      body: JSON.stringify({
-        bikeId: Number($('returnForm').dataset.bikeId),
-        batteryLevel: parseInt($('returnBattery').value, 10)
-      })
+      body: JSON.stringify(body)
     });
     $('returnDialog').close();
     toast('E-bike devolvida.', 'success');
@@ -1100,6 +1105,20 @@ function setupForms() {
 }
 
 // Wraps a form submission: disables the button, reports errors, refreshes data.
+/** The device's position, as the docking request expects it; rejects with a readable message. */
+function currentPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('Este dispositivo não indica a localização, que é obrigatória para devolver a e-bike.'));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => reject(new Error('Permita o acesso à localização para devolver a e-bike.')),
+      { enableHighAccuracy: true, timeout: 10000 });
+  });
+}
+
 function handleForm(formId, onSubmit, { reset = true } = {}) {
   const form = $(formId);
   form.addEventListener('submit', async (e) => {

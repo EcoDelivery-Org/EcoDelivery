@@ -11,6 +11,9 @@ spring:
     open-in-view: false
 
 ecodelivery:
+  # tests run without accounts; the security tests (e.g. SecurityFeatureIT) enable it themselves
+  security:
+    enabled: false
   geocoding:
     base-url: https://nominatim.openstreetmap.org
   policy:
