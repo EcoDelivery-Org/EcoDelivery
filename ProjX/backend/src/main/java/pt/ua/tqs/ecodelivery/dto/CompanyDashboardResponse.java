@@ -1,5 +1,6 @@
 package pt.ua.tqs.ecodelivery.dto;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import pt.ua.tqs.ecodelivery.observability.ServiceMetrics;
@@ -17,6 +18,7 @@ public record CompanyDashboardResponse(
         Availability availability,
         Usage usage,
         Maintenance maintenance,
+        Costs costs,
         ServiceMetrics.Snapshot serviceMetrics) {
 
     /** Hours the company's couriers used bikes, out of the hours the fleet offered in the period. */
@@ -37,5 +39,12 @@ public record CompanyDashboardResponse(
     /** Maintenance of the shared fleet in the period. */
     public record Maintenance(long repairedTickets, Double averageRepairHours, long slaMet, long slaBreached,
                               Double slaComplianceRate) {
+    }
+
+    /**
+     * DEC-46: usage fees and overtime penalties of the company's couriers charged in the period, and
+     * how much of them failed and is still owed. Deposits and refunds are not costs.
+     */
+    public record Costs(BigDecimal usageFees, BigDecimal overtimePenalties, BigDecimal total, BigDecimal owed) {
     }
 }

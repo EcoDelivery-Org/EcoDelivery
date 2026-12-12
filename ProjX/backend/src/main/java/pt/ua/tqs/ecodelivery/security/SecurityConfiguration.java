@@ -49,9 +49,9 @@ public class SecurityConfiguration {
             http.authorizeHttpRequests(requests -> requests.anyRequest().permitAll());
         } else {
             http.authorizeHttpRequests(requests -> requests
-                    .requestMatchers("/api/auth/login", "/api/auth/status", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
-                            "/actuator/health", "/actuator/prometheus", "/", "/index.html", "/app.js", "/style.css", "/logo.png",
-                            "/favicon.ico", "/assets/**")
+                    .requestMatchers("/api/auth/login", "/api/auth/mode", "/api/auth/status", "/v3/api-docs/**",
+                            "/swagger-ui/**", "/swagger-ui.html", "/actuator/health", "/", "/index.html", "/app.js",
+                            "/style.css", "/logo.png", "/favicon.ico", "/assets/**")
                         .permitAll()
                     .requestMatchers("/actuator/**").denyAll()
                     // the producer authenticates with its own key, checked by TelemetryController
@@ -72,9 +72,15 @@ public class SecurityConfiguration {
                         .hasAnyRole("ADMIN", "OPERATOR")
                     .requestMatchers("/api/companies/*/policy/**", "/api/companies/*/dashboard")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
+                    // ECO-50: the backoffice reads the company's couriers and vehicle types
+                    .requestMatchers(HttpMethod.GET, "/api/companies/*/couriers", "/api/companies/*/vehicle-types")
+                        .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers("/api/companies/**").hasRole("ADMIN")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*/history/**")
-                        .hasAnyRole("ADMIN", "COURIER")
+                        .hasAnyRole("ADMIN", "COURIER", "COMPANY_MANAGER")
+                    // the rules a courier sees before reserving (US15 deposit, US13 limits)
+                    .requestMatchers(HttpMethod.GET, "/api/couriers/*/policy")
+                        .hasAnyRole("ADMIN", "COURIER", "COMPANY_MANAGER")
                     .requestMatchers(HttpMethod.GET, "/api/couriers")
                         .hasAnyRole("ADMIN", "COMPANY_MANAGER")
                     .requestMatchers(HttpMethod.GET, "/api/couriers/*")

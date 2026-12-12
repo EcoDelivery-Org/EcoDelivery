@@ -5,6 +5,7 @@ import pt.ua.tqs.ecodelivery.policy.EffectivePolicy;
 import pt.ua.tqs.ecodelivery.policy.CompanyPolicyService;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
@@ -121,6 +122,13 @@ public class SessionService {
 
         if (start.isBefore(now.minusSeconds(60))) {
             throw new BusinessRuleException("Reservation start time cannot be in the past");
+        }
+        // US09/DEC-5: the hold locks the bike now, so it may only start within the start window;
+        // otherwise a booking far ahead would keep the bike RESERVED until then
+        LocalDateTime latestStart = now.plus(policyService.getStartWindowTolerance());
+        if (start.isAfter(latestStart)) {
+            throw new BusinessRuleException("Reservation must start within "
+                    + policyService.getStartWindowTolerance().toMinutes() + " minutes from now");
         }
 
         policyService.validateReservationWindow(start, end, policy.maxUsageDuration());
@@ -320,6 +328,21 @@ public class SessionService {
             }
         }
         return expiredReservations;
+    }
+
+    /**
+     * US09: when a hold expires if it is not started, by the same rule as {@link #expireHolds}: the
+     * end of the hold or the end of the start window, whichever comes first. {@code null} unless RESERVED.
+     * Reservation times are in the platform's zone (the clock's), so the instant is taken in that zone.
+     */
+    public Instant holdExpiresAt(Reservation reservation) {
+        if (reservation.getStatus() != ReservationStatus.RESERVED || reservation.getPlannedStart() == null) {
+            return null;
+        }
+        LocalDateTime windowEnd = reservation.getPlannedStart().plus(policyService.getStartWindowTolerance());
+        LocalDateTime holdEnd = reservation.getPlannedEnd();
+        LocalDateTime expiry = holdEnd != null && holdEnd.isBefore(windowEnd) ? holdEnd : windowEnd;
+        return expiry.atZone(clock.getZone()).toInstant();
     }
 
     /**

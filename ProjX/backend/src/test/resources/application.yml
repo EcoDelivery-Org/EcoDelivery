@@ -21,6 +21,9 @@ management:
         http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2s,5s,10s
 
 ecodelivery:
+  # tests run without accounts; the security tests (e.g. SecurityFeatureIT) enable it themselves
+  security:
+    enabled: false
   geocoding:
     base-url: https://nominatim.openstreetmap.org
   policy:

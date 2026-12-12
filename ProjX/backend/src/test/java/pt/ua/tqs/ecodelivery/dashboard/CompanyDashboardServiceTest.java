@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.Mockito.when;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -26,11 +27,15 @@ import pt.ua.tqs.ecodelivery.model.Bike;
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
 import pt.ua.tqs.ecodelivery.model.Company;
 import pt.ua.tqs.ecodelivery.model.MaintenanceTicket;
+import pt.ua.tqs.ecodelivery.model.Payment;
+import pt.ua.tqs.ecodelivery.model.PaymentStatus;
+import pt.ua.tqs.ecodelivery.model.PaymentType;
 import pt.ua.tqs.ecodelivery.model.Reservation;
 import pt.ua.tqs.ecodelivery.observability.ServiceMetrics;
 import pt.ua.tqs.ecodelivery.repository.BikeRepository;
 import pt.ua.tqs.ecodelivery.repository.CompanyRepository;
 import pt.ua.tqs.ecodelivery.repository.MaintenanceTicketRepository;
+import pt.ua.tqs.ecodelivery.repository.PaymentRepository;
 import pt.ua.tqs.ecodelivery.repository.ReservationRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -44,6 +49,7 @@ class CompanyDashboardServiceTest {
     @Mock private BikeRepository bikes;
     @Mock private ReservationRepository reservations;
     @Mock private MaintenanceTicketRepository tickets;
+    @Mock private PaymentRepository payments;
     @Mock private ServiceMetrics serviceMetrics;
 
     private CompanyDashboardService service;
@@ -52,7 +58,7 @@ class CompanyDashboardServiceTest {
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-05T12:00:00Z"), ZoneOffset.UTC);
-        service = new CompanyDashboardService(companies, bikes, reservations, tickets, serviceMetrics, clock);
+        service = new CompanyDashboardService(companies, bikes, reservations, tickets, payments, serviceMetrics, clock);
         company.setName("EcoCargo");
     }
 
@@ -149,6 +155,41 @@ class CompanyDashboardServiceTest {
         assertThat(dashboard.availability().rate()).isNull();
         assertThat(dashboard.maintenance().averageRepairHours()).isNull();
         assertThat(dashboard.maintenance().slaComplianceRate()).isNull();
+        // DEC-46: no charges in the period cost nothing
+        assertThat(dashboard.costs().usageFees()).isEqualByComparingTo("0");
+        assertThat(dashboard.costs().overtimePenalties()).isEqualByComparingTo("0");
+        assertThat(dashboard.costs().total()).isEqualByComparingTo("0");
+        assertThat(dashboard.costs().owed()).isEqualByComparingTo("0");
+    }
+
+    private static Payment payment(PaymentType type, String amount, PaymentStatus status) {
+        Payment payment = new Payment();
+        payment.setType(type);
+        payment.setAmount(new BigDecimal(amount));
+        payment.setStatus(status);
+        return payment;
+    }
+
+    @Test
+    @DisplayName("DEC-46: costs are the usage fees and penalties charged in the period; failed ones are owed; "
+            + "deposits and refunds are not costs")
+    void costsOfThePeriod() {
+        companyExists();
+        when(payments.findCompanyPayments(null, DEC_1.atStartOfDay(), DEC_2.plusDays(1).atStartOfDay()))
+                .thenReturn(List.of(
+                        payment(PaymentType.USAGE, "2.00", PaymentStatus.SUCCEEDED),
+                        payment(PaymentType.USAGE, "3.00", PaymentStatus.FAILED),
+                        payment(PaymentType.OVERTIME, "4.50", PaymentStatus.SUCCEEDED),
+                        payment(PaymentType.DEPOSIT, "10.00", PaymentStatus.SUCCEEDED),
+                        payment(PaymentType.REFUND, "10.00", PaymentStatus.SUCCEEDED),
+                        payment(PaymentType.DEPOSIT, "10.00", PaymentStatus.FAILED)));
+
+        CompanyDashboardResponse.Costs costs = service.dashboard(1L, DEC_1, DEC_2).costs();
+
+        assertThat(costs.usageFees()).isEqualByComparingTo("5.00");
+        assertThat(costs.overtimePenalties()).isEqualByComparingTo("4.50");
+        assertThat(costs.total()).isEqualByComparingTo("9.50");
+        assertThat(costs.owed()).isEqualByComparingTo("3.00");
     }
 
     @ParameterizedTest(name = "from {0} to {1} is refused")

@@ -101,6 +101,20 @@ class ReservationControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/reservations: the reply says when the hold expires, for the courier's countdown (US09)")
+    void createReservation_returnsHoldExpiry() throws Exception {
+        ReservationRequest req = new ReservationRequest(10L, 100L, null, null);
+        when(sessionService.reserve(eq(10L), eq(100L), any(), any())).thenReturn(reservation);
+        when(sessionService.holdExpiresAt(reservation)).thenReturn(java.time.Instant.parse("2026-11-23T10:15:00Z"));
+
+        mockMvc.perform(post("/api/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.holdExpiresAt", is("2026-11-23T10:15:00Z")));
+    }
+
+    @Test
     @DisplayName("POST /api/reservations: conflict returns 409 Conflict")
     void createReservation_conflict_returns409() throws Exception {
         ReservationRequest req = new ReservationRequest(10L, 100L, null, null);
