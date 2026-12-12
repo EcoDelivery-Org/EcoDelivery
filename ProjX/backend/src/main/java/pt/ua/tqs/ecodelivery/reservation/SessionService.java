@@ -123,6 +123,13 @@ public class SessionService {
         if (start.isBefore(now.minusSeconds(60))) {
             throw new BusinessRuleException("Reservation start time cannot be in the past");
         }
+        // US09/DEC-5: the hold locks the bike now, so it may only start within the start window;
+        // otherwise a booking far ahead would keep the bike RESERVED until then
+        LocalDateTime latestStart = now.plus(policyService.getStartWindowTolerance());
+        if (start.isAfter(latestStart)) {
+            throw new BusinessRuleException("Reservation must start within "
+                    + policyService.getStartWindowTolerance().toMinutes() + " minutes from now");
+        }
 
         policyService.validateReservationWindow(start, end, policy.maxUsageDuration());
         checkCompanyAllows(courier, bike, start);

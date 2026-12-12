@@ -37,6 +37,7 @@ public class CourierPolicyController {
         return new CourierPolicyResponse(courier.getId(), policy.companyId(), policy.minBatteryLevel(),
                 policy.depositAmount(), policy.isDepositRequired(), policy.maxUsageDuration().toMinutes(),
                 policy.overtimeRatePerMinute(), platformPolicy.getHoldDuration().toMinutes(),
-                platformPolicy.getStartWindowTolerance().toMinutes());
+                platformPolicy.getStartWindowTolerance().toMinutes(),
+                platformPolicy.isCourierReturnPositionRequired());
     }
 }

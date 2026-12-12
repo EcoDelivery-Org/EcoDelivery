@@ -3,6 +3,9 @@ package pt.ua.tqs.ecodelivery.service;
 import pt.ua.tqs.ecodelivery.model.BikeStatus;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Objects;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +20,8 @@ import pt.ua.tqs.ecodelivery.repository.HubRepository;
 /** Persists the latest accepted telemetry without changing lifecycle state. */
 @Service
 public class TelemetryProcessingService implements TelemetryIngestionPort {
+    private static final Logger log = LoggerFactory.getLogger(TelemetryProcessingService.class);
+
     private final BikeRepository bikes;
     private final HubRepository hubs;
 
@@ -55,8 +60,16 @@ public class TelemetryProcessingService implements TelemetryIngestionPort {
         }
         bike.setBatteryLevel(reading.batteryLevel());
         // a reading without a hub says nothing about the position; a bike in use is at no hub
-        if (hub != null && bike.getStatus() != BikeStatus.IN_USE) {
-            bike.setCurrentHub(hub);
+        if (hub != null && bike.getStatus() != BikeStatus.IN_USE && !isAt(bike, hub)) {
+            // BR5/DEC-13: a full hub has no free dock, so a reading that places the bike there is
+            // inconsistent; the position is ignored and the rest of the reading is kept
+            hubs.lockById(hub.getId());
+            if (bikes.countByCurrentHubId(hub.getId()) < hub.getCapacity()) {
+                bike.setCurrentHub(hub);
+            } else {
+                log.warn("Telemetry placed bike {} at full hub {} ({} docks); position ignored",
+                        bike.getId(), hub.getId(), hub.getCapacity());
+            }
         }
         bike.setLocked(reading.locked());
         bike.setFault(reading.fault());
@@ -65,5 +78,9 @@ public class TelemetryProcessingService implements TelemetryIngestionPort {
         if (metrics != null) {
             metrics.recordTelemetryLag(Duration.between(reading.timestamp(), clock.instant()));
         }
+    }
+
+    private static boolean isAt(Bike bike, Hub hub) {
+        return bike.getCurrentHub() != null && Objects.equals(bike.getCurrentHub().getId(), hub.getId());
     }
 }

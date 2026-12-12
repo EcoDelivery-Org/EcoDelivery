@@ -22,7 +22,7 @@ springdoc:
 
 ecodelivery:
   security:
-    enabled: ${ECODELIVERY_SECURITY_ENABLED:false}
+    enabled: ${ECODELIVERY_SECURITY_ENABLED:true}
     jwt-secret: ${ECODELIVERY_JWT_SECRET:}
     access-token-ttl: PT30M
     bootstrap-admin:
@@ -62,4 +62,7 @@ ecodelivery:
     hold-duration: PT15M
     # DEC-33: a courier who owes this much or more cannot reserve or start a session
     max-owed-amount: 10.00
+    # US11: a courier who ends their own session must send the bike's GPS position, checked against
+    # the hub's geofence; hub docks and operators may still omit it. Off for demos away from a hub.
+    require-courier-return-position: ${ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION:false}
     hold-expiration-interval: 10000

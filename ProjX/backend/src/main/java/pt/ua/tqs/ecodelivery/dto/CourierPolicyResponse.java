@@ -16,5 +16,6 @@ public record CourierPolicyResponse(
         long maxUsageDurationMinutes,
         BigDecimal overtimeRatePerMinute,
         long holdDurationMinutes,
-        long startWindowMinutes) {
+        long startWindowMinutes,
+        boolean returnPositionRequired) {
 }
