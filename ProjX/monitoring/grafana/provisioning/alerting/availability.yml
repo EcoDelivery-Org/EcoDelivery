@@ -134,3 +134,180 @@ groups:
           summary: PostgreSQL TCP probe has failed for at least two minutes.
         labels: {service: database, severity: critical}
         isPaused: false
+
+      - uid: ecodelivery-backend-metrics-scrape-down
+        title: Backend Metrics Scrape Down
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: ecodelivery-prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: ecodelivery-prometheus}
+              editorMode: code
+              expr: 'up{job="ecodelivery-backend"}'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: B
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+                  operator: {type: and}
+                  query: {params: [C]}
+                  reducer: {type: last, params: []}
+                  type: query
+              type: threshold
+              refId: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        annotations:
+          summary: Prometheus cannot scrape backend /actuator/prometheus metrics for at least two minutes.
+        labels: {service: backend, severity: warning}
+        isPaused: false
+
+  - orgId: 1
+    name: EcoDelivery SLOs
+    folder: EcoDelivery
+    interval: 1m
+    rules:
+      - uid: ecodelivery-slo1-reservation-latency
+        title: "SLO1: Reservation p95 latency above 500 ms"
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: ecodelivery-prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: ecodelivery-prometheus}
+              editorMode: code
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{method="POST",uri="/api/reservations"}[5m]))) and on() (sum(increase(http_server_requests_seconds_count{method="POST",uri="/api/reservations"}[5m])) > 0)'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0.5]}
+                  operator: {type: and}
+                  query: {params: [C]}
+                  reducer: {type: last, params: []}
+                  type: query
+              type: threshold
+              refId: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        annotations:
+          summary: POST /api/reservations p95 latency exceeded 500 ms over a 5m window.
+        labels: {slo: slo1, service: backend, severity: warning}
+        isPaused: false
+
+      - uid: ecodelivery-slo2-telemetry-processing
+        title: "SLO2: Telemetry processing p95 duration above 5 s"
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: ecodelivery-prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: ecodelivery-prometheus}
+              editorMode: code
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(ecodelivery_telemetry_processing_seconds_bucket[5m]))) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count[5m])) > 0)'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+                  operator: {type: and}
+                  query: {params: [C]}
+                  reducer: {type: last, params: []}
+                  type: query
+              type: threshold
+              refId: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        annotations:
+          summary: Backend telemetry ingestion processing duration (ecodelivery_telemetry_processing_seconds) p95 exceeded 5 s over a 5m window.
+        labels: {slo: slo2, service: backend, severity: warning}
+        isPaused: false
+
+      - uid: ecodelivery-slo3-api-5xx-rate
+        title: "SLO3: API HTTP 5xx error rate above 1%"
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: ecodelivery-prometheus
+            relativeTimeRange: {from: 300, to: 0}
+            model:
+              datasource: {type: prometheus, uid: ecodelivery-prometheus}
+              editorMode: code
+              expr: '((sum(rate(http_server_requests_seconds_count{uri=~"/api/.*",status=~"5.."}[5m])) or vector(0)) / (sum(rate(http_server_requests_seconds_count{uri=~"/api/.*"}[5m])) > 0))'
+              instant: true
+              range: false
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              datasource: {type: __expr__, uid: __expr__}
+              expression: B
+              conditions:
+                - evaluator: {type: gt, params: [0.01]}
+                  operator: {type: and}
+                  query: {params: [C]}
+                  reducer: {type: last, params: []}
+                  type: query
+              type: threshold
+              refId: C
+        for: 2m
+        noDataState: NoData
+        execErrState: Error
+        annotations:
+          summary: API HTTP 5xx error rate exceeded 1% over a 5m window.
+        labels: {slo: slo3, service: backend, severity: critical}
+        isPaused: false

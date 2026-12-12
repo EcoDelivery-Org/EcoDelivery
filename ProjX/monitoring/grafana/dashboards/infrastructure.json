@@ -1,11 +1,11 @@
 {
   "id": null,
   "uid": "ecodelivery-infrastructure",
-  "title": "EcoDelivery — Infrastructure Monitoring",
-  "tags": ["ecodelivery", "infrastructure"],
+  "title": "EcoDelivery — Infrastructure & SLO Monitoring",
+  "tags": ["ecodelivery", "infrastructure", "slo"],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "time": {"from": "now-6h", "to": "now"},
   "editable": false,
@@ -62,6 +62,90 @@
       "targets": [{"refId": "A", "expr": "probe_success{job=~\"blackbox-http|blackbox-tcp\"}", "legendFormat": "{{service}}"}],
       "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
       "options": {"showValue": "auto", "rowHeight": 0.8, "mergeValues": false, "legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 6,
+      "title": "Service Level Objectives (SLOs)",
+      "type": "row",
+      "gridPos": {"x": 0, "y": 21, "w": 24, "h": 1},
+      "collapsed": false
+    },
+    {
+      "id": 7,
+      "title": "SLO1 — Reservation p95 latency (< 500 ms)",
+      "description": "95th percentile HTTP duration of POST /api/reservations over the last 5m of observed traffic. Shows No Data when no reservations were observed.",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{method=\"POST\",uri=\"/api/reservations\"}[5m]))) and on() (sum(increase(http_server_requests_seconds_count{method=\"POST\",uri=\"/api/reservations\"}[5m])) > 0)", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.5, "color": "red"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 8,
+      "title": "SLO2 — Telemetry processing p95 (< 5 s)",
+      "description": "95th percentile backend duration of TelemetryProcessingService.ingest over 5m, including failed readings. Excludes producer/network age and HTTP wrapper overhead. Shows No Data when no readings were processed.",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(ecodelivery_telemetry_processing_seconds_bucket[5m]))) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count[5m])) > 0)", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 5, "color": "red"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 9,
+      "title": "SLO3 — API 5xx error rate (< 1%)",
+      "description": "Ratio of HTTP 5xx responses to all /api/* requests over 5m. Shows No Data when no API traffic occurred in the window.",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\"}[5m])) > 0))", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 2, "min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.01, "color": "red"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "background", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 10,
+      "title": "Telemetry ingestion rate",
+      "description": "Observed telemetry ingestion calls per second over 5m. A separate load test is needed to verify performance at a specified rate.",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(ecodelivery_telemetry_processing_seconds_count[5m])) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count[5m])) > 0)", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "ops", "decimals": 2, "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "blue"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 11,
+      "title": "SLO1 — Reservation latency trend (p95, target < 500 ms)",
+      "description": "Historical p95 duration of POST /api/reservations from Prometheus histogram buckets (5m sliding rate).",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 27, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{method=\"POST\",uri=\"/api/reservations\"}[5m]))) and on() (sum(increase(http_server_requests_seconds_count{method=\"POST\",uri=\"/api/reservations\"}[5m])) > 0)", "legendFormat": "POST /api/reservations p95"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.5, "color": "red"}]}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 12,
+      "title": "SLO2 — Telemetry processing latency trend (p95, target < 5 s)",
+      "description": "Historical p95 backend processing duration of TelemetryProcessingService.ingest (ecodelivery_telemetry_processing_seconds). Distinct from telemetry event age (ecodelivery_telemetry_lag_seconds) and HTTP request duration.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 27, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(ecodelivery_telemetry_processing_seconds_bucket[5m]))) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count[5m])) > 0)", "legendFormat": "Telemetry processing p95"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 5, "color": "red"}]}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 13,
+      "title": "SLO3 — API HTTP 5xx error rate trend (target < 1%)",
+      "description": "Historical ratio of HTTP 5xx responses across /api/* endpoints (5m sliding window). Shows No Data when no API requests occurred.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 35, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(http_server_requests_seconds_count{uri=~\"/api/.*\"}[5m])) > 0))", "legendFormat": "API 5xx ratio"}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 2, "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.01, "color": "red"}]}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
     }
   ]
 }

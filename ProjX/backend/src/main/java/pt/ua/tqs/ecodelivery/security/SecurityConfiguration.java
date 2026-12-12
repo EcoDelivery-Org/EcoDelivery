@@ -50,9 +50,10 @@ public class SecurityConfiguration {
         } else {
             http.authorizeHttpRequests(requests -> requests
                     .requestMatchers("/api/auth/login", "/api/auth/status", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html",
-                            "/actuator/health", "/", "/index.html", "/app.js", "/style.css", "/logo.png",
+                            "/actuator/health", "/actuator/prometheus", "/", "/index.html", "/app.js", "/style.css", "/logo.png",
                             "/favicon.ico", "/assets/**")
                         .permitAll()
+                    .requestMatchers("/actuator/**").denyAll()
                     // the producer authenticates with its own key, checked by TelemetryController
                     .requestMatchers(HttpMethod.POST, "/api/telemetry").permitAll()
                     .requestMatchers("/api/admin/users/**").hasRole("ADMIN")

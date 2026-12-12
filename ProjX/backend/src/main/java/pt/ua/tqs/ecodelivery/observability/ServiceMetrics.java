@@ -18,11 +18,15 @@ public class ServiceMetrics {
     private final Timer apiRequests;
     private final Counter apiErrors;
     private final Timer telemetryLag;
+    private final Timer telemetryProcessingSuccess;
+    private final Timer telemetryProcessingError;
 
     public ServiceMetrics(MeterRegistry registry) {
         this.apiRequests = timer(registry, "ecodelivery.api.requests");
         this.apiErrors = registry.counter("ecodelivery.api.errors");
         this.telemetryLag = timer(registry, "ecodelivery.telemetry.lag");
+        this.telemetryProcessingSuccess = processingTimer(registry, "success");
+        this.telemetryProcessingError = processingTimer(registry, "error");
     }
 
     private static Timer timer(MeterRegistry registry, String name) {
@@ -30,6 +34,21 @@ public class ServiceMetrics {
                 .publishPercentiles(0.95)
                 .distributionStatisticExpiry(Duration.ofHours(1))
                 .distributionStatisticBufferLength(6)
+                .register(registry);
+    }
+
+    private static Timer processingTimer(MeterRegistry registry, String outcome) {
+        return Timer.builder("ecodelivery.telemetry.processing")
+                .description("Backend processing duration for telemetry ingestion")
+                .tag("outcome", outcome)
+                .serviceLevelObjectives(
+                        Duration.ofMillis(5),
+                        Duration.ofMillis(25),
+                        Duration.ofMillis(100),
+                        Duration.ofMillis(250),
+                        Duration.ofSeconds(1),
+                        Duration.ofSeconds(5),
+                        Duration.ofSeconds(10))
                 .register(registry);
     }
 
@@ -41,10 +60,16 @@ public class ServiceMetrics {
         }
     }
 
-    /** Delay between a telemetry reading and the update of the bike (SLO2). */
+    /** Delay between a telemetry reading and the update of the bike (event age). */
     public void recordTelemetryLag(Duration lag) {
         // A producer whose clock is ahead of ours would otherwise report a negative delay
         telemetryLag.record(lag.isNegative() ? Duration.ZERO : lag);
+    }
+
+    /** In-process backend duration of {@code TelemetryProcessingService.ingest} (SLO2 proxy). */
+    public void recordTelemetryProcessing(Duration duration, boolean success) {
+        Duration safeDuration = duration.isNegative() ? Duration.ZERO : duration;
+        (success ? telemetryProcessingSuccess : telemetryProcessingError).record(safeDuration);
     }
 
     public Snapshot snapshot() {
