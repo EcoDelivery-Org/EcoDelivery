@@ -18,9 +18,29 @@ jobs:
 
       - name: Validate repository files
         run: |
-          test -f README.md
-          test -f AGENTS.md
+          for file in README.md AGENTS.md ProjX/backend/pom.xml \
+            ProjX/telemetry-simulator/{simulator,test_simulator}.py \
+            ProjX/scripts/test_monitoring.py; do
+            test -s "$file" || { echo "::error::Missing or empty $file"; exit 1; }
+          done
+
+      - name: Check frontend syntax and Spring static mirror
+        run: |
+          node --check ProjX/frontend/app.js
+          for file in index.html app.js style.css logo.png; do
+            cmp "ProjX/frontend/$file" "ProjX/backend/src/main/resources/static/$file"
+          done
+
+      - name: Test telemetry simulator
+        run: python3 -B -m unittest discover -s ProjX/telemetry-simulator -v
 
       - name: Validate monitoring panels and PromQL
+        id: monitoring
         timeout-minutes: 3
         run: python3 -B ProjX/scripts/test_monitoring.py
+
+      - name: Summarize monitoring
+        if: always()
+        run: |
+          echo "### Repository checks — $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "PromQL regression suite — ${{ steps.monitoring.outcome }}" >> "$GITHUB_STEP_SUMMARY"

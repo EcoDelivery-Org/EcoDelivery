@@ -5,7 +5,7 @@ Why not Xray's own Cucumber import: in this team-managed Jira space it answers "
 imported", even for an existing Test. The GraphQL API and the Xray JSON import do work, so this script
 
   1. groups the scenarios of the report (one Test per scenario; a Scenario Outline is one Test),
-  2. finds the Tests that already exist (by summary; duplicates are deleted, the oldest is kept) or creates them (type Cucumber) through GraphQL,
+  2. reuses the oldest matching Test by summary or creates a Cucumber Test through GraphQL,
      linking each new Test to the stories named by its @REQ_<key> tags (requirement coverage),
   3. creates one Test Execution with the PASSED/FAILED result of every Test (Xray JSON import).
 
@@ -78,35 +78,25 @@ def request(path, body, token=None):
 def graphql(token, query, variables):
     status, body = request("/graphql", {"query": query, "variables": variables}, token)
     if status != 200 or (isinstance(body, dict) and body.get("errors")):
-        raise RuntimeError(f"GraphQL failed (HTTP {status}): {body}")
+        raise RuntimeError(f"GraphQL failed (HTTP {status})")
     return body["data"]
 
 
 def existing_tests(token, project):
-    """summary -> [(key, issueId)] of the Tests of the project, the oldest (lowest key) first."""
+    """Map summaries to matching Test keys, oldest first."""
     query = """query($jql: String!, $start: Int!) { getTests(jql: $jql, limit: 100, start: $start) {
-        total results { issueId jira(fields: ["key", "summary"]) } } }"""
+        total results { jira(fields: ["key", "summary"]) } } }"""
     found, start = {}, 0
     while True:
         page = graphql(token, query, {"jql": f"project = {project} AND issuetype = Test", "start": start})["getTests"]
         for test in page["results"]:
-            found.setdefault(test["jira"]["summary"], []).append((test["jira"]["key"], test["issueId"]))
+            found.setdefault(test["jira"]["summary"], []).append(test["jira"]["key"])
         start += 100
         if start >= page["total"]:
             break
     for tests in found.values():
-        tests.sort(key=lambda t: int(t[0].rsplit("-", 1)[1]))
+        tests.sort(key=lambda key: int(key.rsplit("-", 1)[1]))
     return found
-
-
-def remove_duplicates(token, tests):
-    """Keeps the oldest Test of a summary and deletes the others (e.g. two runs that created them at once)."""
-    for key, issue_id in tests[1:]:
-        try:
-            graphql(token, "mutation($id: String!) { deleteTest(issueId: $id) }", {"id": issue_id})
-            print(f"  deleted duplicate {key} (kept {tests[0][0]})")
-        except RuntimeError as error:
-            print(f"  WARNING: could not delete duplicate {key}: {error}")
 
 
 def create_test(token, project, group):
@@ -121,9 +111,9 @@ def create_test(token, project, group):
             created = graphql(token, mutation, {"g": group["gherkin"], "j": jira})["createTest"]
             key = created["test"]["jira"]["key"]
             if created.get("warnings"):
-                print(f"  warnings for {key}: {created['warnings']}")
+                print(f"::warning::Xray returned warnings when creating {key}")
             if "update" not in jira and links:
-                print(f"  WARNING: {key} created WITHOUT requirement links {group['requirements']}")
+                print(f"::warning::{key} created without requirement links")
             return key
         except RuntimeError as error:
             print(f"  createTest failed: {error}")
@@ -142,10 +132,13 @@ def main():
             print(f"{group['status']:7} {group['requirements']} {group['summary']} ({group['runs']} run(s))")
         return 0
 
+    if not groups:
+        print("No Cucumber scenarios to import")
+        return 1
     status, token = request("/authenticate", {"client_id": os.environ["XRAY_CLIENT_ID"],
                                               "client_secret": os.environ["XRAY_CLIENT_SECRET"]})
     if status != 200:
-        print(f"Xray authentication failed (HTTP {status}): {token}")
+        print(f"Xray authentication failed (HTTP {status})")
         return 1
 
     known = existing_tests(token, project)
@@ -153,8 +146,9 @@ def main():
     for group in groups:
         tests = known.get(group["summary"])
         if tests:
-            key = tests[0][0]
-            remove_duplicates(token, tests)
+            key = tests[0]
+            if len(tests) > 1:
+                print(f"::warning::Multiple Xray Tests share a title. Using {key}, leaving all matches intact.")
         else:
             key = create_test(token, project, group)
             print(f"created {key}: {group['summary']}")
@@ -162,10 +156,10 @@ def main():
 
     run = os.environ.get("GITHUB_RUN_NUMBER", "local")
     sha = os.environ.get("GITHUB_SHA", "")[:7]
-    status, body = request("/import/execution", {
+    status, _ = request("/import/execution", {
         "info": {"project": project, "summary": f"Cucumber run #{run} ({sha})"},
         "tests": results}, token)
-    print(f"Xray execution import: HTTP {status} {body}")
+    print(f"Xray execution import: HTTP {status}")
     failed = sum(r["status"] == "FAILED" for r in results)
     print(f"{len(results)} Tests reported, {failed} failed")
     return 0 if status == 200 else 1

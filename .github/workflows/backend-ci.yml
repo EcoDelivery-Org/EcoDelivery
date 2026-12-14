@@ -9,9 +9,6 @@ jobs:
   build:
     name: Build, test and analyse (backend)
     runs-on: ubuntu-latest
-    env:
-      XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
-      XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
     defaults:
       run:
         working-directory: ProjX/backend
@@ -33,24 +30,159 @@ jobs:
           key: ${{ runner.os }}-sonar
           restore-keys: ${{ runner.os }}-sonar
 
-      # Every push and PR: compile, unit tests (Surefire), integration tests (Failsafe), JaCoCo report
+      - name: Require Docker for PostgreSQL integration tests
+        id: docker
+        run: docker info --format '{{.ServerVersion}}'
+
       - name: Build and test
+        id: maven
         run: mvn -B verify
 
-      # Xray: report the Cucumber results as a Test Execution (Tests are created/linked on first use).
-      # Only on pull requests (a push would add a second Test Execution), and skipped when the secrets are not set. Xray's own Cucumber import is not used: it is rejected in this
-      # team-managed space, so ProjX/scripts/xray_report.py uses the GraphQL and JSON APIs instead.
+      - name: Check PostgreSQL execution and summarize Maven reports
+        id: postgres
+        if: always() && steps.maven.outcome != 'skipped'
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          expected = {f"pt.ua.tqs.ecodelivery.integration.PostgresReservation{kind}IT"
+                      for kind in ("Api", "Repository")}
+          for runner in ("surefire", "failsafe"):
+              reports = sorted(Path(f"target/{runner}-reports").glob("TEST-*.xml"))
+              if not reports:
+                  raise SystemExit(f"No {runner} XML reports")
+              total = skipped = 0
+              for report in reports:
+                  suite = ET.parse(report).getroot()
+                  cases = suite.findall("testcase")  # Include every Cucumber example.
+                  skips = sum(case.find("skipped") is not None for case in cases)
+                  total += len(cases)
+                  skipped += skips
+                  name = report.stem.removeprefix("TEST-")
+                  if runner == "failsafe" and name in expected:
+                      counts = [int(suite.attrib[k]) for k in ("tests", "skipped", "failures", "errors")]
+                      if (suite.get("name") != name or counts != [len(cases), skips, 0, 0]
+                              or skips == len(cases) or suite.findall("testcase/failure")
+                              or suite.findall("testcase/error")):
+                          raise SystemExit(f"{name} failed, was entirely skipped or has inconsistent results")
+                      expected.remove(name)
+                      print(f"- {name.rsplit('.', 1)[-1]} — {len(cases) - skips} executed")
+              print(f"- {runner} — {total} tests, {skipped} skipped")
+          if expected:
+              raise SystemExit(f"Missing Failsafe reports for {sorted(expected)}")
+          PY
+
       - name: Report Cucumber results to Xray
-        if: always() && github.event_name == 'pull_request' && env.XRAY_CLIENT_ID != ''
-        continue-on-error: true      # an Xray outage or bad key must not block the build
+        id: xray
+        if: >-
+          !cancelled() && github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 3
         env:
+          XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
+          XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
           JIRA_PROJECT_KEY: ECO
-        run: python3 ../scripts/xray_report.py target/cucumber-reports/cucumber.json
+        run: |
+          if [[ -z "$XRAY_CLIENT_ID" || -z "$XRAY_CLIENT_SECRET" ]]; then
+            echo "result=skipped (credentials unavailable)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 -B ../scripts/xray_report.py target/cucumber-reports/cucumber.json
 
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
+        id: sonar
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.qualitygate.wait=true
+
+      - name: Preserve Maven, Cucumber and coverage reports
+        id: reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-reports-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ProjX/backend/target/surefire-reports/
+            ProjX/backend/target/failsafe-reports/
+            ProjX/backend/target/cucumber-reports/cucumber.json
+            ProjX/backend/target/cucumber-reports/cucumber.html
+            ProjX/backend/target/site/jacoco/
+
+      # Use the NVD 2.0 bulk feeds, including on PRs without access to secrets.
+      # Cache the database by scanner version, independently of application dependencies.
+      - name: Select daily OWASP cache
+        if: ${{ !cancelled() }}
+        id: database
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("pom.xml").find(".//{*}dependency-check.version").text)')
+          echo "prefix=odc-nvd2-$RUNNER_OS-$version-" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v4
+        id: odc-cache
+        if: ${{ !cancelled() && steps.database.outcome == 'success' }}
+        with:
+          path: ProjX/backend/target/odc-feed
+          key: ${{ steps.database.outputs.prefix }}${{ steps.database.outputs.date }}
+          restore-keys: ${{ steps.database.outputs.prefix }}
+
+      - name: Update OWASP vulnerability database
+        id: update
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: |
+          mvn -B -ntp org.owasp:dependency-check-maven:update-only \
+            "-DdataDirectory=$PWD/target/odc-feed" \
+            '-DnvdDatafeedUrl=https://nvd.nist.gov/feeds/json/cve/2.0/nvdcve-2.0-{0}.json.gz'
+
+      - uses: actions/cache/save@v4
+        if: >-
+          !cancelled() && steps.update.outcome == 'success' && steps.odc-cache.outcome == 'success' &&
+          steps.odc-cache.outputs.cache-hit != 'true'
+        with:
+          path: ProjX/backend/target/odc-feed
+          key: ${{ steps.odc-cache.outputs.cache-primary-key }}
+
+      - name: Scan dependencies (CVSS >= 7 blocks CI)
+        id: scan
+        if: ${{ !cancelled() && steps.update.outcome == 'success' }}
+        run: |
+          mvn -B -ntp org.owasp:dependency-check-maven:check \
+            "-DdataDirectory=$PWD/target/odc-feed" -DautoUpdate=false
+          test -s target/dependency-check-report.html
+          test -s target/dependency-check-report.json
+
+      - name: Preserve available OWASP reports
+        id: security
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-check-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ProjX/backend/target/dependency-check-report.html
+            ProjX/backend/target/dependency-check-report.json
+
+      - name: Summarize backend checks
+        if: always()
+        run: |
+          {
+            echo "### Backend CI — $GITHUB_SHA"
+            echo "- Docker — ${{ steps.docker.outcome }}"
+            echo "- Maven verify — ${{ steps.maven.outcome }}"
+            echo "- PostgreSQL execution — ${{ steps.postgres.outcome }}"
+            echo "- SonarCloud Quality Gate — ${{ steps.sonar.outcome }}"
+            echo "- Xray import — ${{ steps.xray.outputs.result || steps.xray.outcome }}"
+            echo "- OWASP update — ${{ steps.update.outcome }}"
+            echo "- OWASP scan — ${{ steps.scan.outcome }}"
+            echo "- Maven upload — ${{ steps.reports.outcome }} — ${{ steps.reports.outputs.artifact-url || 'no artifact uploaded' }}"
+            echo "- OWASP upload — ${{ steps.security.outcome }} — ${{ steps.security.outputs.artifact-url || 'no artifact uploaded' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
