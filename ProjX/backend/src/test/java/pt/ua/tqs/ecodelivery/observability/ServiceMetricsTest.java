@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.micrometer.prometheusmetrics.PrometheusConfig;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import java.time.Duration;
@@ -47,6 +50,28 @@ class ServiceMetricsTest {
 
         assertThat(metrics.snapshot().telemetryReadings()).isEqualTo(2);
         assertThat(metrics.snapshot().telemetryLagMeanMs()).isCloseTo(1000, within(0.001));
+    }
+
+    @Test
+    void telemetryProcessingTimerSeparatesOutcomesAndExportsPrometheusBuckets() {
+        PrometheusMeterRegistry prometheus = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
+        ServiceMetrics promMetrics = new ServiceMetrics(prometheus);
+
+        promMetrics.recordTelemetryProcessing(Duration.ofMillis(-10), true);
+        promMetrics.recordTelemetryProcessing(Duration.ofMillis(40), true);
+        promMetrics.recordTelemetryProcessing(Duration.ofMillis(15), false);
+
+        Timer successTimer = prometheus.find("ecodelivery.telemetry.processing").tag("outcome", "success").timer();
+        Timer errorTimer = prometheus.find("ecodelivery.telemetry.processing").tag("outcome", "error").timer();
+        assertThat(successTimer).isNotNull();
+        assertThat(errorTimer).isNotNull();
+        assertThat(successTimer.count()).isEqualTo(2);
+        assertThat(successTimer.totalTime(java.util.concurrent.TimeUnit.MILLISECONDS)).isCloseTo(40.0, within(0.01));
+        assertThat(errorTimer.count()).isEqualTo(1);
+
+        String scrape = prometheus.scrape();
+        assertThat(scrape).contains("ecodelivery_telemetry_processing_seconds_bucket{outcome=\"success\",le=\"5.0\"} 2");
+        assertThat(scrape).contains("ecodelivery_telemetry_processing_seconds_bucket{outcome=\"error\",le=\"5.0\"} 1");
     }
 
     @Test

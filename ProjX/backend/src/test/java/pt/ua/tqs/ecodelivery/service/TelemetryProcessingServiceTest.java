@@ -23,6 +23,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
+import pt.ua.tqs.ecodelivery.observability.ServiceMetrics;
+
 @ExtendWith(MockitoExtension.class)
 class TelemetryProcessingServiceTest {
     private static final Instant TIME = Instant.parse("2026-11-26T14:00:00Z");
@@ -152,5 +156,27 @@ class TelemetryProcessingServiceTest {
         assertThat(bike.isFault()).isFalse();
         assertThat(bike.getStatus()).isEqualTo(status);
         assertThat(bike.isActive()).isFalse();
+    }
+
+    @Test
+    void recordsProcessingDurationForSuccessAndErrorsWithoutChangingBehavior() {
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        ServiceMetrics metrics = new ServiceMetrics(registry);
+        TelemetryProcessingService instrumented =
+                new TelemetryProcessingService(bikes, hubs, metrics, Clock.fixed(TIME.plusSeconds(2), java.time.ZoneOffset.UTC));
+
+        when(bikes.findByIdForTelemetryUpdate(1L)).thenReturn(Optional.of(bike));
+        instrumented.ingest(reading(70, null, true, false, TIME));
+        instrumented.ingest(reading(70, null, true, false, TIME)); // duplicate timestamp
+
+        when(bikes.findByIdForTelemetryUpdate(99L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> instrumented.ingest(new Reading(99L, 50, null, true, false, TIME)))
+                .isInstanceOf(ResourceNotFoundException.class);
+
+        assertThat(registry.find("ecodelivery.telemetry.processing").tag("outcome", "success").timer().count())
+                .isEqualTo(2);
+        assertThat(registry.find("ecodelivery.telemetry.processing").tag("outcome", "error").timer().count())
+                .isEqualTo(1);
+        assertThat(metrics.snapshot().telemetryReadings()).isEqualTo(1);
     }
 }

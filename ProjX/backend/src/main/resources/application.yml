@@ -14,7 +14,11 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,prometheus
+  metrics:
+    distribution:
+      slo:
+        http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2s,5s,10s
 
 springdoc:
   swagger-ui:
