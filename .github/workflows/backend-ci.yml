@@ -73,24 +73,7 @@ jobs:
               raise SystemExit(f"Missing Failsafe reports for {sorted(expected)}")
           PY
 
-      - name: Report Cucumber results to Xray
-        id: xray
-        if: >-
-          !cancelled() && github.event_name == 'pull_request' &&
-          github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
-          XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
-          JIRA_PROJECT_KEY: ECO
-        run: |
-          if [[ -z "$XRAY_CLIENT_ID" || -z "$XRAY_CLIENT_SECRET" ]]; then
-            echo "result=skipped (credentials unavailable)" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 -B ../scripts/xray_report.py target/cucumber-reports/cucumber.json
-
+      # ci.yml owns Xray reporting to avoid duplicate Test Executions during migration.
       # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
         id: sonar
@@ -180,7 +163,6 @@ jobs:
             echo "- Maven verify — ${{ steps.maven.outcome }}"
             echo "- PostgreSQL execution — ${{ steps.postgres.outcome }}"
             echo "- SonarCloud Quality Gate — ${{ steps.sonar.outcome }}"
-            echo "- Xray import — ${{ steps.xray.outputs.result || steps.xray.outcome }}"
             echo "- OWASP update — ${{ steps.update.outcome }}"
             echo "- OWASP scan — ${{ steps.scan.outcome }}"
             echo "- Maven upload — ${{ steps.reports.outcome }} — ${{ steps.reports.outputs.artifact-url || 'no artifact uploaded' }}"
