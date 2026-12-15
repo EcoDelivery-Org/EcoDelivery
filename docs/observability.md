@@ -1,8 +1,16 @@
 # Observability (ECO-54 and ECO-61)
 
-The optional `monitoring` Compose profile runs Prometheus, Blackbox Exporter and Grafana. Prometheus scrapes `/actuator/prometheus` every 30 seconds; Blackbox Exporter probes the frontend, backend health endpoint and PostgreSQL TCP port. Grafana provisions the dashboard and seven alert rules per enabled environment.
+The optional `monitoring` Compose profile runs Prometheus, Blackbox Exporter and Grafana. Prometheus scrapes `/actuator/prometheus` every 30 seconds; Blackbox Exporter checks the frontend, backend and database in each environment. Grafana provisions the dashboard and seven alert rules per enabled environment.
 
-The backend exposes only `/actuator/health` and `/actuator/prometheus`. Its container has no published host port, and the public Nginx proxy blocks `/actuator`. When application security is enabled, other actuator paths are denied. Prometheus data is available to containers on the Compose network, so access to that network must be controlled.
+Staging probes PostgreSQL directly on `db:5432`. Production uses the internal
+`/actuator/health/database` group containing only the Spring Boot `db` indicator.
+Blackbox requires HTTP 200 and UP. This checks access through the application
+connection pool. A failed backend, a timeout or pool exhaustion can also
+fail the database probe. Check backend availability and the private
+PostgreSQL healthcheck before attributing an outage to the database.
+
+Both backends expose `/actuator/health` and `/actuator/prometheus` internally.
+Only production configures the additional database group. Neither backend publishes a host port, and the public Nginx proxy blocks `/actuator`. When application security is enabled, other actuator paths are denied. Prometheus data is available to containers on the Compose network, so access to that network must be controlled.
 
 ## Shared monitoring
 

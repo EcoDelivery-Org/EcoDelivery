@@ -43,7 +43,7 @@ O sistema gere:
 
 ```text
 EcoDelivery/
-├── .github/workflows/          # CI Pipelines (backend-ci.yml, ci.yml)
+├── .github/workflows/          # CI consolidada (ci.yml) e deployment (deploy.yml)
 ├── docker-compose.yml          # Serviços PostgreSQL e aplicação
 ├── docs/                       # Templates de Quality Manual e Product Specs
 └── ProjX/

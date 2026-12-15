@@ -34,9 +34,9 @@ installations share a Docker daemon, kernel and operator trust boundary.
    force pushes and restrict bypass. Retain existing requirements until
    verified on both PR targets. Do not require deployment jobs on PRs.
 4. Merge the workflow files together on dev after older deployments finish.
-   Verify staging before promotion. Keep `backend-ci.yml` until all applicable
-   rules have migrated away from `Build, test and analyse (backend)` and the
-   workflow itself. Retire it separately. Preserve independent checks.
+   Verify staging before promotion. The consolidated CI Gate requires
+   Repository Check, Backend Verification and Dependency Vulnerability Scan.
+   Preserve independent checks and remove obsolete required status names.
 5. Only after the VM review below, set **Settings > Secrets and variables >
    Actions > Variables > New repository variable** `PRODUCTION_ENABLED` to
    `true`. An environment variable defined only in the production environment
@@ -121,7 +121,10 @@ credentials, a JWT secret of at least 32 bytes and a separate telemetry key.
 Use literal dotenv values without shell references. Set the optional demo
 password only for authorized role demos. Production enforces security and
 the existing seed on an empty database. The sample company, three couriers,
-two hubs and four bikes come from DataSeeder. Use bike ID 1 only for a
+two hubs and four bikes come from DataSeeder. Production fixes
+`ECODELIVERY_SEED_DEMO_SCENARIO=false` to skip synthetic trips, payments and
+tickets. Existing records are preserved. Staging defaults this flag to true
+and accepts an override in its own dotenv file. Use bike ID 1 only for a
 fresh seed and verify it after startup. Never import the staging dump.
 Optional simulator and courier-return settings follow `ProjX/.env.example`.
 
@@ -170,7 +173,15 @@ touch "$stage/observe-production"
 Re-run the latest successful current dev push workflow in GitHub Actions
 or use the next reviewed dev push. This also redeploys staging. Only dev
 refreshes monitoring. The overlay connects Prometheus and Blackbox to the
-observation bridge and mounts production targets. Keep the marker and overlay
+observation bridge and mounts production targets. Production PostgreSQL
+stays on its private network. The production deployment checks the internal
+`/actuator/health/database` response before recording the SHA.
+
+Changes to shared rules must go through dev. A main push never regenerates
+the shared targets or rules. If observation is already active during the
+TCP-to-HTTP migration, coordinate the two releases. The new production
+probe can fail until main serves the database health group. Verify all
+three probes per environment after both deployments. Keep the marker and overlay
 in subsequent monitoring operations. See [observability](observability.md)
 for alert routing and verification. Record the PR, both SHAs, reachable URL,
 sample data, dashboard and notification evidence for D4-D6.

@@ -50,7 +50,7 @@ public class SecurityConfiguration {
         } else {
             http.authorizeHttpRequests(requests -> requests
                     .requestMatchers("/api/auth/login", "/api/auth/mode", "/api/auth/status", "/v3/api-docs/**",
-                            "/actuator/health", "/actuator/prometheus",
+                            "/actuator/health", "/actuator/health/database", "/actuator/prometheus",
                             "/", "/index.html", "/app.js",
                             "/style.css", "/logo.png", "/favicon.ico", "/assets/**")
                         .permitAll()

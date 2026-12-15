@@ -93,7 +93,7 @@ groups:
         isPaused: false
 
       - uid: ecodelivery-database-unreachable
-        title: Database Unreachable
+        title: Database Probe Failed
         condition: C
         data:
           - refId: A
@@ -102,7 +102,7 @@ groups:
             model:
               datasource: {type: prometheus, uid: ecodelivery-prometheus}
               editorMode: code
-              expr: 'probe_success{environment="staging",job="blackbox-tcp",service="database"}'
+              expr: 'probe_success{environment="staging",job=~"blackbox-http|blackbox-tcp",service="database"}'
               instant: true
               range: false
               refId: A
@@ -131,7 +131,7 @@ groups:
         noDataState: NoData
         execErrState: Error
         annotations:
-          summary: PostgreSQL TCP probe has failed for at least two minutes.
+          summary: Database probe failed for at least two minutes. In production also check backend availability.
         labels: {environment: staging, service: database, severity: critical}
         isPaused: false
 
