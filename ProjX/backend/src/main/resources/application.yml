@@ -20,10 +20,6 @@ management:
       slo:
         http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2s,5s,10s
 
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
-
 ecodelivery:
   security:
     enabled: ${ECODELIVERY_SECURITY_ENABLED:true}

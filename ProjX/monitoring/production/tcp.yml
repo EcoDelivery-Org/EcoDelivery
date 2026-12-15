@@ -1,0 +1,2 @@
+- targets: [prod-db:5432]
+  labels: {environment: production, service: database}

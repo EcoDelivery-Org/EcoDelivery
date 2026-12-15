@@ -5,8 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -59,7 +59,7 @@ class PrometheusObservabilityIT {
 
         String token = postJson("/api/auth/login",
                 Map.of("email", "obs-admin@ecodelivery.test", "password", "obs-admin-pass"), null)
-                .get("accessToken").asText();
+                .get("accessToken").asString();
         mockMvc.perform(get("/actuator/info").header("Authorization", "Bearer " + token))
                 .andExpect(status().isForbidden());
 

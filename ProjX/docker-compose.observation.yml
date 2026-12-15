@@ -1,0 +1,15 @@
+# Optional overlay for the existing staging monitoring profile only.
+services:
+  prometheus:
+    networks:
+      - observation
+    volumes:
+      - ./monitoring/production:/etc/prometheus/production:ro
+  blackbox-exporter:
+    networks:
+      - observation
+
+networks:
+  observation:
+    external: true
+    name: ecodelivery-production-observation

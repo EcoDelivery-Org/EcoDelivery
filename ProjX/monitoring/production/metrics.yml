@@ -1,0 +1,2 @@
+- targets: [prod-backend:8080]
+  labels: {environment: production, service: backend}

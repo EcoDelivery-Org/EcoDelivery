@@ -1,0 +1,92 @@
+services:
+  prod-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Required in production}
+      POSTGRES_USER: ${POSTGRES_USER:?Required in production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      private: {}
+      observation: {}
+
+  prod-backend:
+    image: ghcr.io/ecodelivery-org/ecodelivery-backend:production-${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 544m
+    environment:
+      DB_URL: jdbc:postgresql://prod-db:5432/${POSTGRES_DB:?Required in production}
+      DB_USER: ${POSTGRES_USER:?Required in production}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ECODELIVERY_SECURITY_ENABLED: "true"
+      ECODELIVERY_JWT_SECRET: ${ECODELIVERY_JWT_SECRET:?Required in production}
+      ECODELIVERY_ADMIN_EMAIL: ${ECODELIVERY_ADMIN_EMAIL:?Required in production}
+      ECODELIVERY_ADMIN_PASSWORD: ${ECODELIVERY_ADMIN_PASSWORD:?Required in production}
+      ECODELIVERY_DEMO_PASSWORD: ${ECODELIVERY_DEMO_PASSWORD:-}
+      ECODELIVERY_TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:?Required in production}
+      ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION: ${ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION:-false}
+      ECODELIVERY_SEED_ENABLED: "true"
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=60.0
+    depends_on:
+      prod-db:
+        condition: service_healthy
+    networks:
+      private:
+        aliases: [backend]
+      observation: {}
+
+  prod-frontend:
+    image: ghcr.io/ecodelivery-org/ecodelivery-frontend:production-${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 48m
+    ports:
+      - "${PRODUCTION_FRONTEND_PORT:?Choose a free production port}:80"
+    depends_on:
+      prod-backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      private: {}
+      observation: {}
+
+  telemetry-simulator:
+    image: ghcr.io/ecodelivery-org/ecodelivery-telemetry:production-${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 48m
+    environment:
+      TELEMETRY_BACKEND_URL: http://backend:8080/api/telemetry
+      TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:?Required in production}
+      TELEMETRY_BIKE_IDS: ${TELEMETRY_BIKE_IDS:?Required in production}
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-30}
+      TELEMETRY_BATTERY_LEVEL: ${TELEMETRY_BATTERY_LEVEL:-75}
+      TELEMETRY_HUB_ID: ${TELEMETRY_HUB_ID:-}
+      TELEMETRY_LOCKED: ${TELEMETRY_LOCKED:-true}
+      TELEMETRY_FAULT: ${TELEMETRY_FAULT:-false}
+    depends_on:
+      prod-backend:
+        condition: service_started
+    networks:
+      - private
+
+volumes:
+  postgres_data:
+
+networks:
+  private:
+    driver: bridge
+  observation:
+    external: true
+    name: ecodelivery-production-observation
