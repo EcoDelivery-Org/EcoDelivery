@@ -361,7 +361,8 @@ public class DemoScenarioSeeder implements CommandLineRunner {
         if (usageFee.signum() > 0) {
             payment(trip, PaymentType.USAGE, usageFee, PaymentStatus.SUCCEEDED, trip.getActualEnd(), null);
         }
-        Duration overtime = Duration.between(trip.getPlannedEnd(), trip.getActualEnd());
+        Duration overtime = Duration.between(trip.getPlannedEnd().atZone(clock.getZone()),
+                trip.getActualEnd().atZone(clock.getZone()));
         if (overtimePaid && overtime.isPositive()) {
             BigDecimal penalty = new BigDecimal("0.10").multiply(BigDecimal.valueOf(overtime.toMinutes()))
                     .setScale(2, RoundingMode.HALF_UP);
