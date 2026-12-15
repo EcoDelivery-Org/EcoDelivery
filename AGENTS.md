@@ -26,7 +26,7 @@ O sistema gere:
 - **Base de Dados:**
   - Produção/Dev: PostgreSQL 16 (orquestrado via Docker Compose)
   - Testes: H2 In-Memory (modo PostgreSQL)
-- **Documentação API:** Springdoc OpenAPI 3.0.0 (Swagger UI em `/swagger-ui.html`)
+- **Documentação API:** Springdoc OpenAPI 3.2.1 (JSON em `/v3/api-docs` no backend)
 - **Frontend:** HTML5, CSS3 moderno (variáveis CSS), Vanilla JavaScript assíncrono (SPA leve servida por Nginx ou recursos estáticos Spring Boot).
 - **Testes & Análise Estática:**
   - JUnit 5 (Jupiter), AssertJ, Hamcrest
