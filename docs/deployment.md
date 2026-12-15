@@ -121,9 +121,9 @@ credentials, a JWT secret of at least 32 bytes and a separate telemetry key.
 Use literal dotenv values without shell references. Set the optional demo
 password only for authorized role demos. Production enforces security and
 the existing seed on an empty database. The sample company, three couriers,
-two hubs and four bikes come from DataSeeder. Production fixes
-`ECODELIVERY_SEED_DEMO_SCENARIO=false` to skip synthetic trips, payments and
-tickets. Existing records are preserved. Staging defaults this flag to true
+two hubs and four bikes come from DataSeeder. Production adds
+`ECODELIVERY_SEED_DEMO_SCENARIO=true` to simulate bike usage for a period of a month. 
+Existing records are preserved. Staging defaults this flag to true
 and accepts an override in its own dotenv file. Use bike ID 1 only for a
 fresh seed and verify it after startup. Never import the staging dump.
 Optional simulator and courier-return settings follow `ProjX/.env.example`.
