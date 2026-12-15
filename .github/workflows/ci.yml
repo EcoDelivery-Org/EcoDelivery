@@ -267,3 +267,23 @@ jobs:
             echo "::error::All mandatory jobs must succeed."
             exit 1
           fi
+
+  deploy-staging:
+    needs: ci-gate
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
+      !github.event.deleted && needs.ci-gate.result == 'success'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yml
+
+  deploy-production:
+    needs: ci-gate
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.PRODUCTION_ENABLED == 'true' && !github.event.deleted && needs.ci-gate.result == 'success'
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yml

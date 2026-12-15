@@ -1,8 +1,31 @@
 # Observability (ECO-54 and ECO-61)
 
-The optional `monitoring` Compose profile runs Prometheus, Blackbox Exporter and Grafana. Prometheus scrapes `/actuator/prometheus` every 30 seconds; Blackbox Exporter probes the frontend, backend health endpoint and PostgreSQL TCP port. Grafana provisions the dashboard and seven alert rules.
+The optional `monitoring` Compose profile runs Prometheus, Blackbox Exporter and Grafana. Prometheus scrapes `/actuator/prometheus` every 30 seconds; Blackbox Exporter probes the frontend, backend health endpoint and PostgreSQL TCP port. Grafana provisions the dashboard and seven alert rules per enabled environment.
 
 The backend exposes only `/actuator/health` and `/actuator/prometheus`. Its container has no published host port, and the public Nginx proxy blocks `/actuator`. When application security is enabled, other actuator paths are denied. Prometheus data is available to containers on the Compose network, so access to that network must be controlled.
+
+## Shared monitoring
+
+Follow [deployment](deployment.md) to enable production observation. Select
+one environment on the dashboard. Each PromQL selector filters before
+aggregation. Historical samples without a label are excluded. Production
+shows No data until observation is enabled. In Explore verify
+`count by (environment) (up == 1)` returns four staging, four production
+and one shared exporter. Check `probe_success` separately for three successful
+probes in each environment. Repeat the examples below with the selected label.
+
+Staging provisions the original seven rules. With the observation overlay
+the deployment renders an independent production copy with separate UIDs,
+folder and environment labels. Verify 14 rules across the two folders.
+Keep Grafana, Prometheus and Blackbox internal. Restrict Docker network
+membership since the observers can reach both environments.
+
+In Grafana Alerting configure and test an approved contact point. Under
+Notification policies match environment and severity, group by environment
+and alertname, and configure separate handling for DatasourceNoData and
+DatasourceError including fallback routing for missing labels. Verify a
+controlled notification with the intended receiver and record delivery
+and recovery. No contact credentials or delivery evidence are in Git.
 
 ## What the SLO panels measure
 
@@ -22,7 +45,7 @@ The panels use a rolling five-minute window and a 30-second backend scrape inter
 * A first HTTP 201 can create a series already at 1. Subsequent scrapes of 1 show zero growth. A single scrape cannot establish a rate. Repeating scrapes of a flat counter does not create observations. Each status and other label combination has its own baseline. SLO1 includes all responses for the reservation POST.
 * SLO3 divides the summed 5xx rate by positive API traffic. Grafana formats the fraction once with `percentunit` on a 0 to 1 axis. An absent numerator with measurable traffic and no evidence of errors gives 0%. A missing or zero denominator gives No data.
 * A measured 5xx fraction of at least 1% always remains visible while the backend scrape is healthy. For smaller fractions, including zero, a positive error counter with an uncertain baseline suppresses the entire result, even if a different status has measurable errors. A counter observed at zero has a baseline. For a counter positive throughout its sampled history, the query requires as many samples as the single backend target's `up` series in the window, a matching series at the five-minute offset, and either a change inside the window or a minimum equal to the offset value. This rejects a first positive sample at the left boundary, incomplete coverage and new positive status labels. It can leave gaps after a restart or missed scrape.
-* These checks assume one backend target and a common scrape schedule. The offset uses Prometheus lookback and sample counts cannot prove uninterrupted process identity. A restart followed by recovery to the same counter value between scrapes looks like an unchanged counter. Errors never exposed at scrape time and exact counts before a first sample cannot be recovered. Rates can therefore understate actual errors.
+* These checks assume one backend target per environment and a common scrape schedule. The offset uses Prometheus lookback and sample counts cannot prove uninterrupted process identity. A restart followed by recovery to the same counter value between scrapes looks like an unchanged counter. Errors never exposed at scrape time and exact counts before a first sample cannot be recovered. Rates can therefore understate actual errors.
 * All four queries require the current backend scrape to be up. Failed or missing scrapes, undefined rates and invalid quantiles give no result. Data can remain visible until Prometheus detects a failed scrape or marks a series stale.
 
 Grafana evaluates the three SLO alerts every minute with a two-minute pending period at or above 0.5 s, 5 s or 0.01 respectively. They use the dashboard expressions, including the sample gates. No Data and Error have separate states. A separate rule watches backend scraping. This repository provisions no notification contact points or routing policies. Low traffic can produce routine `DatasourceNoData` alerts. Check effective routing and grouping separately from outage alerts before enabling notifications. Verify delivery independently.
@@ -31,14 +54,14 @@ Grafana evaluates the three SLO alerts every minute with a two-minute pending pe
 
 The existing Repository Check job runs this suite on Ubuntu for pushes and pull requests. Run `python -B ProjX/scripts/test_monitoring.py` from the repository root with Python 3.10+ and Docker. It checks dashboard JSON and alert consistency and evaluates the actual expressions against synthetic scrapes in a temporary Prometheus 3.8.1 promtool container. It does not contact staging.
 
-1. Confirm the deployed SHA, Grafana dashboard UID `ecodelivery-infrastructure` and all five Prometheus targets. In Grafana Explore, use the provisioned Prometheus datasource. Check `up{job="ecodelivery-backend"}` and `probe_success`. Check the three availability stats and the four availability/scrape rules.
+1. Confirm the deployed SHA, Grafana dashboard UID `ecodelivery-infrastructure` and all five initial Prometheus targets (nine after production observation). In Grafana Explore, use the provisioned Prometheus datasource. Check `up{job="ecodelivery-backend",environment="staging"}` and `probe_success`. Check the three availability stats and the four availability/scrape rules.
 2. On an isolated QA dataset, use an eligible test courier and available bike. Make an authenticated `POST /api/reservations` with `courierId` and `bikeId`, then `POST /api/reservations/{id}/cancel` for that hold. Verify 201 and 200 respectively. Wait for a baseline scrape. Repeat at least 20 successful reserve/cancel pairs within five minutes and wait for another scrape. Use only disposable records. Do not start a rental.
 3. Inspect the following instant queries. Confirm the method, URI, status, finite buckets including 0.5, and `+Inf`. Compare the estimated increase with 20, then compare the panel query in Explore with the stat at the same end time. If the count is rising but the percentile is absent, inspect the bucket rates and Grafana Query Inspector.
 
 ```promql
-http_server_requests_seconds_count{method="POST",uri="/api/reservations"}
-sum(increase(http_server_requests_seconds_count{method="POST",uri="/api/reservations"}[5m]))
-sum by (le) (rate(http_server_requests_seconds_bucket{method="POST",uri="/api/reservations"}[5m]))
+http_server_requests_seconds_count{environment="staging",method="POST",uri="/api/reservations"}
+sum(increase(http_server_requests_seconds_count{environment="staging",method="POST",uri="/api/reservations"}[5m]))
+sum by (le) (rate(http_server_requests_seconds_bucket{environment="staging",method="POST",uri="/api/reservations"}[5m]))
 ```
 
 4. For SLO2 use the existing internal producer on a disposable bike with increasing timestamps. After baseline, send at least 20 additional readings in five minutes and allow another scrape. A single bike at one reading per 30 seconds cannot meet this display floor. Confirm ingestion rate and p95 separately. Keep the public proxy restrictions intact.

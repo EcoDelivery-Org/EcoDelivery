@@ -18,6 +18,10 @@ def expressions():
     panels = {p["id"]: p for p in dashboard["panels"]}
     rules = (ROOT / "provisioning/alerting/availability.yml").read_text(encoding="utf-8")
     slos = rules.split("name: EcoDelivery SLOs", 1)[1]
+    for panel in panels.values():
+        for target in panel.get("targets", []):
+            assert 'environment="$environment"' in target["expr"]
+    assert rules.count("labels: {environment: staging,") == 7
     queries = []
     for i, limit in enumerate([0.5, 5, 0.01, None], 7):
         stat = panels[i]
@@ -28,7 +32,7 @@ def expressions():
         defaults = stat["fieldConfig"]["defaults"]
         assert defaults["noValue"] == "No data"
         assert {m["options"]["match"] for m in defaults["mappings"]} == {"null", "nan"}
-        queries.append(target["expr"])
+        queries.append(target["expr"].replace("$environment", "staging"))
         if limit is None:
             continue
         trend = panels[i + 4]
@@ -58,7 +62,7 @@ def scenario(queries, name, series, expected):
     return {
         "name": name,
         "interval": "30s",
-        "input_series": [{"series": key, "values": value} for key, value in series.items()],
+        "input_series": [{"series": key.replace('{', '{environment="staging",', 1), "values": value} for key, value in series.items()],
         "promql_expr_test": [
             {"expr": query, "eval_time": "5m",
              "exp_samples": [] if value is None else [{"labels": "{}", "value": value}]}
@@ -95,6 +99,12 @@ if __name__ == "__main__":
                  [0.475, 0.475, None, 0.1]),
         scenario(queries, "25 percent errors", {**up, **traffic, error: "0+1x10"}, [0.475, 0.475, 0.25, 0.1]),
     ]
+    # Production traffic must never supply a missing staging scrape or baseline.
+    mixed = scenario(queries, "production only", {**traffic, **up, error: "0+1x10"}, empty)
+    for series in mixed["input_series"]:
+        series["series"] = series["series"].replace('environment="staging"', 'environment="production"')
+    tests.append(mixed)
+    tests[0]["input_series"].extend(mixed["input_series"])
     reset = "100 100 105 110 110 0 2 4 6 8 10"
     first = "0 0 5 10 10 10 10 10 10 10 10"
     retired = "0 0 5 10 10 stale _ _ _ _ _"

@@ -1,58 +1,39 @@
-name: Deploy staging
+name: Deploy verified revision
 
 on:
-  push:
-    branches: [dev]
+  workflow_call:
 
 concurrency:
+  # Keep the original VM lock across both environments and the migration.
   group: ecodelivery-staging
   cancel-in-progress: false
+  # A late CI result must not evict a newer pending deployment.
+  queue: max
 
 jobs:
-  verify-ci:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      actions: read
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      DEPLOY_SHA: ${{ github.sha }}
-    steps:
-      - name: Require both CI workflows for this commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          for workflow in backend-ci.yml ci.yml; do
-            for attempt in {1..40}; do
-              conclusion=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/runs?branch=dev&event=push&per_page=100" |
-                jq -r --arg sha "$DEPLOY_SHA" '[.workflow_runs[] | select(.head_sha == $sha)] | first | .conclusion // empty')
-              case "$conclusion" in
-                success) break ;;
-                failure|cancelled|timed_out|action_required|startup_failure|skipped)
-                  echo "$workflow concluded $conclusion for $DEPLOY_SHA; deployment cancelled" >&2
-                  exit 1 ;;
-              esac
-              if [ "$attempt" -eq 40 ]; then
-                echo "Timed out waiting for $workflow to pass for $DEPLOY_SHA" >&2
-                exit 1
-              fi
-              sleep 15
-            done
-          done
-          current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/dev" --jq '.commit.sha')
-          test "$current_sha" = "$DEPLOY_SHA" || {
-            echo "dev advanced to $current_sha; refusing stale revision $DEPLOY_SHA" >&2
-            exit 1
-          }
-
   build-images:
-    needs: verify-ci
+    if: >-
+      github.event_name == 'push' && !github.event.deleted &&
+      (github.ref == 'refs/heads/dev' ||
+       (github.ref == 'refs/heads/main' && vars.PRODUCTION_ENABLED == 'true'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ github.ref == 'refs/heads/main' && format('production-{0}', github.sha) || github.sha }}
     steps:
+      - name: Require the current branch commit before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/$GITHUB_REF_NAME" --jq '.commit.sha')
+          if [ "$current_sha" != "$GITHUB_SHA" ]; then
+            echo "$GITHUB_REF_NAME advanced to $current_sha; refusing stale revision $GITHUB_SHA" >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -68,25 +49,25 @@ jobs:
         with:
           context: ./ProjX/backend
           push: true
-          tags: ghcr.io/ecodelivery-org/ecodelivery-backend:${{ github.sha }}
+          tags: ghcr.io/ecodelivery-org/ecodelivery-backend:${{ env.TAG }}
       - name: Build and publish frontend
         uses: docker/build-push-action@v6
         with:
           context: ./ProjX/frontend
           push: true
-          tags: ghcr.io/ecodelivery-org/ecodelivery-frontend:${{ github.sha }}
+          tags: ghcr.io/ecodelivery-org/ecodelivery-frontend:${{ env.TAG }}
       - name: Build and publish telemetry simulator
         uses: docker/build-push-action@v6
         with:
           context: ./ProjX/telemetry-simulator
           push: true
-          tags: ghcr.io/ecodelivery-org/ecodelivery-telemetry:${{ github.sha }}
+          tags: ghcr.io/ecodelivery-org/ecodelivery-telemetry:${{ env.TAG }}
 
   deploy:
-    needs: [verify-ci, build-images]
+    needs: build-images
     runs-on: [self-hosted, linux, ecodelivery-deploy]
     timeout-minutes: 20
-    environment: staging
+    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
     permissions:
       contents: read
       packages: read
@@ -107,29 +88,71 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
-          current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/dev" --jq '.commit.sha')
-          if [ "$current_sha" != "$IMAGE_TAG" ]; then
-            echo "dev advanced to $current_sha; refusing stale revision $IMAGE_TAG" >&2
-            exit 1
-          fi
-          test -f /opt/ecodelivery/.env || {
-            echo 'Missing /opt/ecodelivery/.env' >&2
-            exit 1
+          require_current_sha() {
+            local current_sha
+            current_sha=$(gh api "repos/${GITHUB_REPOSITORY}/branches/$GITHUB_REF_NAME" --jq '.commit.sha')
+            if [ "$current_sha" != "$IMAGE_TAG" ]; then
+              echo "$GITHUB_REF_NAME advanced to $current_sha; refusing stale revision $IMAGE_TAG" >&2
+              return 1
+            fi
           }
-          install -m 644 ProjX/docker-compose.deploy.yml /opt/ecodelivery/docker-compose.deploy.yml
-          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/datasources
-          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/dashboards
-          install -d -m 755 /opt/ecodelivery/monitoring/grafana/provisioning/alerting
-          install -d -m 755 /opt/ecodelivery/monitoring/grafana/dashboards
-          install -m 644 ProjX/monitoring/prometheus.yml /opt/ecodelivery/monitoring/prometheus.yml
-          install -m 644 ProjX/monitoring/blackbox.yml /opt/ecodelivery/monitoring/blackbox.yml
-          install -m 644 ProjX/monitoring/grafana/provisioning/datasources/prometheus.yml /opt/ecodelivery/monitoring/grafana/provisioning/datasources/prometheus.yml
-          install -m 644 ProjX/monitoring/grafana/provisioning/dashboards/ecodelivery.yml /opt/ecodelivery/monitoring/grafana/provisioning/dashboards/ecodelivery.yml
-          install -m 644 ProjX/monitoring/grafana/provisioning/alerting/availability.yml /opt/ecodelivery/monitoring/grafana/provisioning/alerting/availability.yml
-          install -m 644 ProjX/monitoring/grafana/dashboards/infrastructure.json /opt/ecodelivery/monitoring/grafana/dashboards/infrastructure.json
-          cd /opt/ecodelivery
-          compose=(docker compose --env-file .env -p ecodelivery -f docker-compose.deploy.yml)
-          monitoring_compose=(docker compose --env-file .env -p ecodelivery -f docker-compose.deploy.yml --profile monitoring)
+          require_current_sha
+          case "$GITHUB_REF" in
+            refs/heads/dev)
+              project=ecodelivery
+              file=docker-compose.deploy.yml
+              frontend=frontend
+              backend=backend
+              ;;
+            refs/heads/main)
+              project=ecodelivery-production
+              file=docker-compose.production.yml
+              frontend=prod-frontend
+              backend=prod-backend
+              ;;
+            *) exit 1 ;;
+          esac
+          dir="/opt/$project"
+          test "$(realpath -e "$dir")" = "$dir"
+          test -f "$dir/.env" && test ! -L "$dir/.env" || exit 1
+          if [[ "$project" == ecodelivery-production ]]; then
+            (cd "$dir" && test "$(sha256sum .env)" = "$(cat .env.reviewed)")
+            # Compose gives shell variables precedence over the reviewed file.
+            unset POSTGRES_DB POSTGRES_USER POSTGRES_PASSWORD PRODUCTION_FRONTEND_PORT
+            unset ${!ECODELIVERY_@} ${!TELEMETRY_@}
+            port=$(sed -n 's/^PRODUCTION_FRONTEND_PORT=//p' "$dir/.env")
+            [[ "$port" =~ ^[1-9][0-9]{3,4}$ && "$port" -ge 1024 && "$port" -le 65535 ]]
+            docker network inspect ecodelivery-production-observation >/dev/null
+          fi
+          if [[ "$project" == ecodelivery || -f "$dir/deployed.sha" ]]; then
+            docker volume inspect "${project}_postgres_data" >/dev/null
+          fi
+          install -m 644 "ProjX/$file" "$dir/$file"
+          compose=(docker compose --env-file "$dir/.env" -p "$project" -f "$dir/$file")
+          if [[ "$project" == ecodelivery ]]; then
+            monitoring_compose=("${compose[@]}" --profile monitoring)
+            for path in prometheus.yml blackbox.yml grafana/provisioning/datasources/prometheus.yml \
+              grafana/provisioning/dashboards/ecodelivery.yml grafana/provisioning/alerting/availability.yml \
+              grafana/dashboards/infrastructure.json; do
+              install -D -m 644 "ProjX/monitoring/$path" "$dir/monitoring/$path"
+            done
+            if [[ -f "$dir/observe-production" ]]; then
+              docker network inspect ecodelivery-production-observation >/dev/null
+              install -m 644 ProjX/docker-compose.observation.yml "$dir/"
+              monitoring_compose+=(-f "$dir/docker-compose.observation.yml")
+              install -d -m 755 "$dir/monitoring/production"
+              install -m 644 ProjX/monitoring/production/*.yml "$dir/monitoring/production/"
+              # Render a second set from the same seven rules, with independent NoData states.
+              sed -e 's/environment="staging"/environment="production"/g' \
+                  -e 's/environment: staging/environment: production/g' \
+                  -e 's/- uid: ecodelivery-/- uid: prod-/' \
+                  -e 's/folder: EcoDelivery$/folder: EcoDelivery Production/' \
+                  ProjX/monitoring/grafana/provisioning/alerting/availability.yml \
+                  > "$dir/monitoring/grafana/provisioning/alerting/production.yml"
+            fi
+            "${monitoring_compose[@]}" config --quiet
+          fi
+          cd "$dir"
           report_failure() {
             echo "Deployment failed for $IMAGE_TAG; current container status and recent logs:" >&2
             "${compose[@]}" ps >&2 || true
@@ -137,11 +160,11 @@ jobs:
           }
           trap report_failure ERR
           "${compose[@]}" config --quiet
-          "${monitoring_compose[@]}" config --quiet
-          "${compose[@]}" pull backend frontend telemetry-simulator
+          "${compose[@]}" pull "$backend" "$frontend" telemetry-simulator
+          require_current_sha
           "${compose[@]}" up -d --no-build --wait
           for attempt in {1..24}; do
-            if "${compose[@]}" exec -T frontend curl --fail --silent --output /dev/null --max-time 5 http://backend:8080/actuator/health; then
+            if "${compose[@]}" exec -T "$frontend" curl --fail --silent --output /dev/null --max-time 5 http://backend:8080/actuator/health; then
               break
             fi
             if [ "$attempt" -eq 24 ]; then
@@ -150,9 +173,9 @@ jobs:
             fi
             sleep 5
           done
-          "${compose[@]}" exec -T frontend curl --fail --silent --show-error --output /dev/null http://127.0.0.1/
+          "${compose[@]}" exec -T "$frontend" curl --fail --silent --show-error --output /dev/null http://127.0.0.1/
           # Update an already running stack; first activation remains an operator action.
-          if [ -n "$("${monitoring_compose[@]}" ps -q grafana prometheus blackbox-exporter)" ]; then
+          if [[ "$project" == ecodelivery ]] && [ -n "$("${monitoring_compose[@]}" ps -q grafana prometheus blackbox-exporter)" ]; then
             config_hash=$(find monitoring -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d ' ' -f1)
             previous_hash=$(cat monitoring-config.sha 2>/dev/null || true)
             "${monitoring_compose[@]}" pull grafana prometheus blackbox-exporter
@@ -165,5 +188,6 @@ jobs:
             fi
             printf '%s\n' "$config_hash" > monitoring-config.sha
           fi
-          printf '%s\n' "$IMAGE_TAG" > deployed.sha
+          printf '%s\n' "$IMAGE_TAG" > deployed.sha.tmp
+          mv deployed.sha.tmp deployed.sha
           echo "Deployed and healthy: $IMAGE_TAG"
