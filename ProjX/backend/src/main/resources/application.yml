@@ -40,6 +40,8 @@ ecodelivery:
   # Loads demo companies, couriers, hubs and bikes when the database is empty
   seed:
     enabled: ${ECODELIVERY_SEED_ENABLED:true}
+    # Adds a month of trips, payments, tickets, alerts and audit logs on top of the base demo data
+    demo-scenario: ${ECODELIVERY_SEED_DEMO_SCENARIO:true}
   billing:
     usage-rate-per-hour: 1.00
   maintenance:
