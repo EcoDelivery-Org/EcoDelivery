@@ -22,6 +22,9 @@ def expressions():
         for target in panel.get("targets", []):
             assert 'environment="$environment"' in target["expr"]
     assert rules.count("labels: {environment: staging,") == 7
+    database = panels[3]["targets"][0]["expr"].replace("$environment", "staging")
+    assert f"expr: '{database}'" in rules
+    assert 'job=~"blackbox-http|blackbox-tcp"' in database and 'service="database"' in database
     queries = []
     for i, limit in enumerate([0.5, 5, 0.01, None], 7):
         stat = panels[i]

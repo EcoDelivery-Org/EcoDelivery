@@ -3,6 +3,7 @@ package pt.ua.tqs.ecodelivery.integration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import tools.jackson.databind.JsonNode;
@@ -22,6 +23,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import pt.ua.tqs.ecodelivery.port.GeocodingPort;
 
 @SpringBootTest(properties = {
+        "management.endpoint.health.group.database.include=db",
         "ecodelivery.security.enabled=true",
         "ecodelivery.security.jwt-secret=obs-it-secret-0123456789-0123456789",
         "ecodelivery.security.bootstrap-admin.email=obs-admin@ecodelivery.test",
@@ -54,6 +56,12 @@ class PrometheusObservabilityIT {
     @Test
     void prometheusEndpointExportsHistogramAndTimerMetricsAndBlocksOtherActuators() throws Exception {
         mockMvc.perform(get("/actuator/health")).andExpect(status().isOk());
+        mockMvc.perform(get("/actuator/health/database"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"))
+                .andExpect(jsonPath("$.components").doesNotExist())
+                .andExpect(jsonPath("$.details").doesNotExist());
+        mockMvc.perform(get("/actuator/health/db")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/actuator/env")).andExpect(status().isUnauthorized());
 

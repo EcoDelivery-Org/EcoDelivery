@@ -33,8 +33,6 @@ scrape_configs:
     metrics_path: /probe
     params:
       module: [tcp_connect]
-    file_sd_configs:
-      - files: ['/etc/prometheus/production/tcp*.yml']
     static_configs:
       - targets: [db:5432]
         labels:
