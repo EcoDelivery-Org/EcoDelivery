@@ -23,6 +23,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import pt.ua.tqs.ecodelivery.port.GeocodingPort;
 
 @SpringBootTest(properties = {
+        // own database: the rows created here are committed and must not leak into other tests
+        "spring.datasource.url=jdbc:h2:mem:observability;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL",
         "management.endpoint.health.group.database.include=db",
         "ecodelivery.security.enabled=true",
         "ecodelivery.security.jwt-secret=obs-it-secret-0123456789-0123456789",
