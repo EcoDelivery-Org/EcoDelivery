@@ -3,6 +3,7 @@ package pt.ua.tqs.ecodelivery.policy;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -101,7 +102,8 @@ public class PolicyService {
         if (!end.isAfter(start)) {
             throw new BusinessRuleException("Reservation end time must be after start time");
         }
-        Duration duration = Duration.between(start, end);
+        // Reservation times are wall-clock values in the platform zone; compare them on a fixed offset.
+        Duration duration = Duration.between(start.atOffset(ZoneOffset.UTC), end.atOffset(ZoneOffset.UTC));
         if (duration.compareTo(maxDuration) > 0) {
             throw new BusinessRuleException("Reservation duration exceeds maximum allowed of " + maxDuration);
         }

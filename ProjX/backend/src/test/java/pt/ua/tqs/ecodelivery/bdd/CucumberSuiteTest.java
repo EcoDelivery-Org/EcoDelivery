@@ -11,6 +11,7 @@ import static io.cucumber.junit.platform.engine.Constants.GLUE_PROPERTY_NAME;
  * for the Xray import; one runner per feature would overwrite the report of the previous one.
  */
 @Suite
+@SuppressWarnings("java:S2187") // the tests are the Cucumber scenarios selected below
 @SelectClasspathResource("features")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "pt.ua.tqs.ecodelivery.bdd")
 class CucumberSuiteTest {
