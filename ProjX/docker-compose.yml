@@ -1,0 +1,90 @@
+services:
+  # Database: PostgreSQL
+  db:
+    image: postgres:16-alpine
+    container_name: ecodelivery-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ecodelivery}
+      POSTGRES_USER: ${POSTGRES_USER:-ecodelivery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ProjX/.env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - ecodelivery-net
+
+  # Backend: Spring Boot application
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ecodelivery-backend
+    restart: unless-stopped
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-ecodelivery}
+      DB_USER: ${POSTGRES_USER:-ecodelivery}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in ProjX/.env}
+      ECODELIVERY_SECURITY_ENABLED: ${ECODELIVERY_SECURITY_ENABLED:-true}
+      ECODELIVERY_JWT_SECRET: ${ECODELIVERY_JWT_SECRET:-}
+      ECODELIVERY_ADMIN_EMAIL: ${ECODELIVERY_ADMIN_EMAIL:-}
+      ECODELIVERY_ADMIN_PASSWORD: ${ECODELIVERY_ADMIN_PASSWORD:-}
+      ECODELIVERY_DEMO_PASSWORD: ${ECODELIVERY_DEMO_PASSWORD:-}
+      ECODELIVERY_TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:-}
+      ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION: ${ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION:-false}
+      ECODELIVERY_SEED_ENABLED: ${ECODELIVERY_SEED_ENABLED:-true}
+      ECODELIVERY_SEED_DEMO_SCENARIO: ${ECODELIVERY_SEED_DEMO_SCENARIO:-true}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - ecodelivery-net
+
+  # Frontend: Nginx web server & reverse proxy
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: ecodelivery-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - ecodelivery-net
+
+  telemetry-simulator:
+    build: ./telemetry-simulator
+    restart: unless-stopped
+    environment:
+      TELEMETRY_BACKEND_URL: http://backend:8080/api/telemetry
+      TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:-}
+      TELEMETRY_BIKE_IDS: ${TELEMETRY_BIKE_IDS:-}
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-30}
+      TELEMETRY_BATTERY_LEVEL: ${TELEMETRY_BATTERY_LEVEL:-75}
+      TELEMETRY_HUB_ID: ${TELEMETRY_HUB_ID:-}
+      TELEMETRY_LOCKED: ${TELEMETRY_LOCKED:-true}
+      TELEMETRY_FAULT: ${TELEMETRY_FAULT:-false}
+    depends_on:
+      - backend
+    networks:
+      - ecodelivery-net
+
+volumes:
+  postgres_data:
+
+networks:
+  ecodelivery-net:
+    driver: bridge

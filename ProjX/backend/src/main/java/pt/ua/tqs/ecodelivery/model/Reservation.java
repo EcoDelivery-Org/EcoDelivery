@@ -7,13 +7,20 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.Index;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 
 /** A courier's reservation of a bike, which becomes a usage session when started. */
 @Entity
-@Table(name = "reservations")
+@Table(name = "reservations", indexes = {
+        @Index(name = "idx_reservation_bike_status", columnList = "bike_id, status"),
+        @Index(name = "idx_reservation_courier_status", columnList = "courier_id, status")
+})
 public class Reservation {
 
     @Id
@@ -42,6 +49,9 @@ public class Reservation {
 
     @Enumerated(EnumType.STRING)
     private ReservationStatus status;
+
+    @Version
+    private Long version;
 
     public Reservation() {
         // required by JPA
@@ -113,6 +123,15 @@ public class Reservation {
 
     public void setActualEnd(LocalDateTime actualEnd) {
         this.actualEnd = actualEnd;
+    }
+
+    /** DEC-17: how long the session lasted, calculated when needed; {@code null} until it has started and ended. */
+    public Duration getUsageDuration() {
+        if (actualStart == null || actualEnd == null) {
+            return null;
+        }
+        ZoneId zone = ZoneId.systemDefault();
+        return Duration.between(actualStart.atZone(zone), actualEnd.atZone(zone));
     }
 
     public ReservationStatus getStatus() {

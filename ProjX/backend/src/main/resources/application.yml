@@ -14,15 +14,43 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
-
-springdoc:
-  swagger-ui:
-    path: /swagger-ui.html
+        include: health,prometheus
+  metrics:
+    distribution:
+      slo:
+        http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2s,5s,10s
 
 ecodelivery:
+  security:
+    enabled: ${ECODELIVERY_SECURITY_ENABLED:true}
+    jwt-secret: ${ECODELIVERY_JWT_SECRET:}
+    access-token-ttl: PT30M
+    bootstrap-admin:
+      email: ${ECODELIVERY_ADMIN_EMAIL:}
+      password: ${ECODELIVERY_ADMIN_PASSWORD:}
+    # optional: seeds one demo account per role with this password (only with security enabled)
+    demo-password: ${ECODELIVERY_DEMO_PASSWORD:}
+  telemetry:
+    # key the telemetry producer sends in X-Telemetry-Key; required when security is enabled
+    api-key: ${ECODELIVERY_TELEMETRY_API_KEY:}
+  # Loads demo companies, couriers, hubs and bikes when the database is empty
+  seed:
+    enabled: ${ECODELIVERY_SEED_ENABLED:true}
+    # Adds a month of trips, payments, tickets, alerts and audit logs on top of the base demo data
+    demo-scenario: ${ECODELIVERY_SEED_DEMO_SCENARIO:true}
+  billing:
+    usage-rate-per-hour: 1.00
+  maintenance:
+    sla-hours:
+      high: 4
+      medium: 24
+      low: 72
   geocoding:
     base-url: https://nominatim.openstreetmap.org
+  # US15: payment sandbox behind PaymentGatewayPort; set approve to false to decline every charge
+  payment:
+    sandbox:
+      approve: true
   # Rules of use (PolicyService). Placeholder values: to be confirmed by the Product Owner.
   policy:
     min-battery-level: 20
@@ -30,3 +58,13 @@ ecodelivery:
     deposit-amount: 10.00
     overtime-rate-per-minute: 0.10
     max-active-reservations-per-courier: 1
+    # DEC-5: a reservation can be started from this long before to this long after its planned start
+    start-window: PT15M
+    # US09: configured policy window for temporal vehicle reservation / hold
+    hold-duration: PT15M
+    # DEC-33: a courier who owes this much or more cannot reserve or start a session
+    max-owed-amount: 10.00
+    # US11: a courier who ends their own session must send the bike's GPS position, checked against
+    # the hub's geofence; hub docks and operators may still omit it. Off for demos away from a hub.
+    require-courier-return-position: ${ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION:false}
+    hold-expiration-interval: 10000

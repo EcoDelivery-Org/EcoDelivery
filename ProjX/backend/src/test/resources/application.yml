@@ -1,0 +1,38 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:ecodelivery;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    distribution:
+      slo:
+        http.server.requests: 10ms,25ms,50ms,100ms,250ms,500ms,1s,2s,5s,10s
+
+ecodelivery:
+  # tests run without accounts; the security tests (e.g. SecurityFeatureIT) enable it themselves
+  security:
+    enabled: false
+  geocoding:
+    base-url: https://nominatim.openstreetmap.org
+  policy:
+    min-battery-level: 20
+    max-reservation-duration: PT4H
+    deposit-amount: 10.00
+    overtime-rate-per-minute: 0.10
+    max-active-reservations-per-courier: 1
+    start-window: PT15M
+    hold-duration: PT15M
+    max-owed-amount: 10.00
+    hold-expiration-interval: 10000

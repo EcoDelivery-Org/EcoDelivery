@@ -1,6 +1,7 @@
 package pt.ua.tqs.ecodelivery.reservation;
 
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -12,6 +13,9 @@ import org.springframework.web.bind.annotation.RestController;
 import pt.ua.tqs.ecodelivery.dto.ImmediateUseRequest;
 import pt.ua.tqs.ecodelivery.dto.ReservationRequest;
 import pt.ua.tqs.ecodelivery.dto.ReservationResponse;
+import pt.ua.tqs.ecodelivery.model.Reservation;
+import pt.ua.tqs.ecodelivery.model.ReservationStatus;
+import pt.ua.tqs.ecodelivery.security.AuthenticatedUser;
 
 /** REST boundary for reservations and usage sessions (epic: Reserva e Utilização). */
 @RestController
@@ -24,45 +28,74 @@ public class ReservationController {
         this.sessionService = sessionService;
     }
 
-    /** POST /api/reservations: reserve a bike for a period */
+    /** POST /api/reservations: reserve a bike for a period / temporal hold (US09) */
     @PostMapping
     public ResponseEntity<ReservationResponse> createReservation(@RequestBody ReservationRequest request) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        AuthenticatedUser.requireCourierId(request.courierId());
+        Reservation reservation = sessionService.reserve(
+                request.courierId(),
+                request.bikeId(),
+                request.start(),
+                request.end()
+        );
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(reservation));
     }
 
-    /** POST /api/reservations/immediate: start using a bike now */
+    /** POST /api/reservations/immediate: start using a bike now (US10, path B) */
     @PostMapping("/immediate")
     public ResponseEntity<ReservationResponse> startImmediateUse(@RequestBody ImmediateUseRequest request) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        AuthenticatedUser.requireCourierId(request.courierId());
+        Reservation session = sessionService.startImmediateUse(request.courierId(), request.bikeId());
+        return ResponseEntity.status(HttpStatus.CREATED).body(toResponse(session));
     }
 
-    /** POST /api/reservations/{id}/start */
+    /** POST /api/reservations/{id}/start?courierId= (US10, path A) */
     @PostMapping("/{id}/start")
-    public ReservationResponse startSession(@PathVariable Long id) {
-        throw new UnsupportedOperationException("Not implemented yet");
-    }
-
-    /** POST /api/reservations/{id}/end?endHubId= */
-    @PostMapping("/{id}/end")
-    public ReservationResponse endSession(@PathVariable Long id, @RequestParam Long endHubId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+    public ResponseEntity<ReservationResponse> startSession(@PathVariable Long id, @RequestParam Long courierId) {
+        AuthenticatedUser.requireCourierId(courierId);
+        Reservation started = sessionService.startSession(id, courierId);
+        return ResponseEntity.ok(toResponse(started));
     }
 
     /** POST /api/reservations/{id}/cancel */
     @PostMapping("/{id}/cancel")
-    public ReservationResponse cancelReservation(@PathVariable Long id) {
-        throw new UnsupportedOperationException("Not implemented yet");
+    public ResponseEntity<ReservationResponse> cancelReservation(@PathVariable Long id) {
+        AuthenticatedUser.requireReservation(sessionService.getReservation(id));
+        Reservation cancelled = sessionService.cancel(id);
+        return ResponseEntity.ok(toResponse(cancelled));
+    }
+
+    /** POST /api/reservations/expire: trigger hold expiration cleanup (US09) */
+    @PostMapping("/expire")
+    public ResponseEntity<List<ReservationResponse>> expireHolds() {
+        List<ReservationResponse> list = sessionService.expireHolds().stream()
+                .map(this::toResponse)
+                .toList();
+        return ResponseEntity.ok(list);
     }
 
     /** GET /api/reservations/{id} */
     @GetMapping("/{id}")
-    public ReservationResponse getReservation(@PathVariable Long id) {
-        throw new UnsupportedOperationException("Not implemented yet");
+    public ResponseEntity<ReservationResponse> getReservation(@PathVariable Long id) {
+        Reservation reservation = sessionService.getReservation(id);
+        AuthenticatedUser.requireReservation(reservation);
+        return ResponseEntity.ok(toResponse(reservation));
     }
 
-    /** GET /api/reservations?courierId= */
+    /** GET /api/reservations?courierId=&status= (both optional) */
     @GetMapping
-    public List<ReservationResponse> getCourierReservations(@RequestParam Long courierId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+    public ResponseEntity<List<ReservationResponse>> getCourierReservations(
+            @RequestParam(required = false) Long courierId,
+            @RequestParam(required = false) ReservationStatus status) {
+        courierId = AuthenticatedUser.courierIdOrRequested(courierId);
+        List<ReservationResponse> list = (status == null && courierId != null ? sessionService.findByCourier(courierId)
+                        : sessionService.findReservations(courierId, status)).stream()
+                .map(this::toResponse)
+                .toList();
+        return ResponseEntity.ok(list);
+    }
+
+    private ReservationResponse toResponse(Reservation r) {
+        return ReservationResponse.from(r, sessionService.holdExpiresAt(r));
     }
 }

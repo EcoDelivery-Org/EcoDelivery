@@ -1,0 +1,139 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ecodelivery}
+      POSTGRES_USER: ${POSTGRES_USER:-ecodelivery}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ecodelivery-net
+
+  backend:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-backend:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 768m
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-ecodelivery}
+      DB_USER: ${POSTGRES_USER:-ecodelivery}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      ECODELIVERY_SECURITY_ENABLED: ${ECODELIVERY_SECURITY_ENABLED:-true}
+      ECODELIVERY_JWT_SECRET: ${ECODELIVERY_JWT_SECRET:-}
+      ECODELIVERY_ADMIN_EMAIL: ${ECODELIVERY_ADMIN_EMAIL:-}
+      ECODELIVERY_ADMIN_PASSWORD: ${ECODELIVERY_ADMIN_PASSWORD:-}
+      ECODELIVERY_DEMO_PASSWORD: ${ECODELIVERY_DEMO_PASSWORD:-}
+      ECODELIVERY_TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:-}
+      ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION: ${ECODELIVERY_REQUIRE_COURIER_RETURN_POSITION:-false}
+      ECODELIVERY_SEED_ENABLED: ${ECODELIVERY_SEED_ENABLED:-true}
+      ECODELIVERY_SEED_DEMO_SCENARIO: ${ECODELIVERY_SEED_DEMO_SCENARIO:-true}
+      JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=70.0
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - ecodelivery-net
+
+  frontend:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-frontend:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 64m
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error --output /dev/null http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - ecodelivery-net
+
+  telemetry-simulator:
+    image: ${IMAGE_PREFIX:?Set IMAGE_PREFIX in .env}-telemetry:${IMAGE_TAG:?Set IMAGE_TAG to a verified commit SHA}
+    restart: unless-stopped
+    mem_limit: 64m
+    environment:
+      TELEMETRY_BACKEND_URL: http://backend:8080/api/telemetry
+      TELEMETRY_API_KEY: ${ECODELIVERY_TELEMETRY_API_KEY:-}
+      TELEMETRY_BIKE_IDS: ${TELEMETRY_BIKE_IDS:-}
+      TELEMETRY_INTERVAL_SECONDS: ${TELEMETRY_INTERVAL_SECONDS:-30}
+      TELEMETRY_BATTERY_LEVEL: ${TELEMETRY_BATTERY_LEVEL:-75}
+      TELEMETRY_HUB_ID: ${TELEMETRY_HUB_ID:-}
+      TELEMETRY_LOCKED: ${TELEMETRY_LOCKED:-true}
+      TELEMETRY_FAULT: ${TELEMETRY_FAULT:-false}
+    depends_on:
+      backend:
+        condition: service_started
+    networks:
+      - ecodelivery-net
+
+  grafana:
+    image: grafana/grafana:12.2.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - 'printenv GF_SECURITY_ADMIN_USER | grep -q . && printenv GF_SECURITY_ADMIN_PASSWORD | grep -q . || { echo "Set GRAFANA_ADMIN_USER and GRAFANA_ADMIN_PASSWORD in the VM .env" >&2; exit 1; }; exec /run.sh'
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks:
+      - ecodelivery-net
+
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 512m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.retention.size=512MB
+    volumes:
+      - prometheus_data:/prometheus
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    networks:
+      - ecodelivery-net
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0
+    profiles: [monitoring]
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      - --config.file=/etc/blackbox_exporter/blackbox.yml
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox_exporter/blackbox.yml:ro
+    networks:
+      - ecodelivery-net
+
+volumes:
+  postgres_data:
+  grafana_data:
+  prometheus_data:
+
+networks:
+  ecodelivery-net:
+    driver: bridge

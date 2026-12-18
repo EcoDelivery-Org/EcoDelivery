@@ -12,7 +12,7 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
-/** A payment (deposit, overtime charge or refund) processed by the payment gateway. */
+/** A payment (deposit, overtime charge, usage fee or refund) processed by the payment gateway. */
 @Entity
 @Table(name = "payments")
 public class Payment {
@@ -36,6 +36,9 @@ public class Payment {
     private PaymentStatus status;
 
     private String gatewayReference;
+
+    /** Why the gateway declined the payment; {@code null} when it succeeded (US15). */
+    private String failureReason;
 
     private LocalDateTime createdAt;
 
@@ -93,6 +96,14 @@ public class Payment {
 
     public void setGatewayReference(String gatewayReference) {
         this.gatewayReference = gatewayReference;
+    }
+
+    public String getFailureReason() {
+        return failureReason;
+    }
+
+    public void setFailureReason(String failureReason) {
+        this.failureReason = failureReason;
     }
 
     public LocalDateTime getCreatedAt() {

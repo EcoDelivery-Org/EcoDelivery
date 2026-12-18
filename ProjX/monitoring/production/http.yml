@@ -1,0 +1,6 @@
+- targets: [http://prod-frontend:80/]
+  labels: {environment: production, service: frontend, module: http_200}
+- targets: [http://prod-backend:8080/actuator/health]
+  labels: {environment: production, service: backend, module: backend_health}
+- targets: [http://prod-backend:8080/actuator/health/database]
+  labels: {environment: production, service: database, module: backend_health}

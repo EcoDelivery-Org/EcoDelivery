@@ -1,0 +1,161 @@
+{
+  "id": null,
+  "uid": "ecodelivery-infrastructure",
+  "title": "EcoDelivery — Infrastructure & SLO Monitoring",
+  "tags": ["ecodelivery", "infrastructure", "slo"],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "version": 4,
+  "refresh": "30s",
+  "time": {"from": "now-6h", "to": "now"},
+  "editable": false,
+  "graphTooltip": 1,
+  "templating": {"list": [{
+    "name": "environment", "label": "Environment", "type": "custom",
+    "query": "staging,production", "multi": false, "includeAll": false,
+    "current": {"text": "staging", "value": "staging"},
+    "options": [
+      {"text": "staging", "value": "staging", "selected": true},
+      {"text": "production", "value": "production", "selected": false}
+    ]
+  }]},
+  "panels": [
+    {
+      "id": 1,
+      "title": "Frontend availability",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{environment=\"$environment\",job=\"blackbox-http\",service=\"frontend\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"noValue": "No data", "min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 2,
+      "title": "Backend availability",
+      "type": "stat",
+      "gridPos": {"x": 8, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{environment=\"$environment\",job=\"blackbox-http\",service=\"backend\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"noValue": "No data", "min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 3,
+      "title": "PostgreSQL availability",
+      "type": "stat",
+      "gridPos": {"x": 16, "y": 0, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "description": "Staging probes PostgreSQL over TCP. Production checks database connectivity through the backend. A backend outage also fails this check.",
+      "targets": [{"refId": "A", "expr": "probe_success{environment=\"$environment\",job=~\"blackbox-http|blackbox-tcp\",service=\"database\"}", "instant": true}],
+      "fieldConfig": {"defaults": {"noValue": "No data", "min": 0, "max": 1, "mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 4,
+      "title": "HTTP probe duration",
+      "description": "End-to-end duration measured by Blackbox Exporter; includes connection and response handling.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 5, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_duration_seconds{environment=\"$environment\",job=\"blackbox-http\"}", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 5,
+      "title": "Availability history",
+      "description": "Probe status is 1 for UP and 0 for DOWN. No data means the monitoring pipeline has not supplied a sample.",
+      "type": "state-timeline",
+      "gridPos": {"x": 0, "y": 13, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "probe_success{environment=\"$environment\",job=~\"blackbox-http|blackbox-tcp\"}", "legendFormat": "{{service}}"}],
+      "fieldConfig": {"defaults": {"mappings": [{"type": "value", "options": {"0": {"text": "DOWN", "color": "red"}, "1": {"text": "UP", "color": "green"}}}], "thresholds": {"mode": "absolute", "steps": [{"color": "red"}, {"value": 1, "color": "green"}]}}, "overrides": []},
+      "options": {"showValue": "auto", "rowHeight": 0.8, "mergeValues": false, "legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 6,
+      "title": "Service Level Objectives (SLOs)",
+      "type": "row",
+      "gridPos": {"x": 0, "y": 21, "w": 24, "h": 1},
+      "collapsed": false
+    },
+    {
+      "id": 7,
+      "title": "SLO1 — Reservation p95 latency (< 500 ms)",
+      "description": "POST /api/reservations HTTP p95. Rolling 5m. Requires a healthy backend scrape and an estimated increase of at least 20 across all series for a p95 estimate.",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{environment=\"$environment\",method=\"POST\",uri=\"/api/reservations\"}[5m]))) >= 0) and on() (sum(increase(http_server_requests_seconds_count{environment=\"$environment\",method=\"POST\",uri=\"/api/reservations\"}[5m])) >= 20)) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "gray", "value": null}, {"value": 0, "color": "blue"}, {"value": 0.5, "color": "red"}]}, "noValue": "No data", "mappings": [{"type": "special", "options": {"match": "null", "result": {"text": "No data", "color": "gray"}}}, {"type": "special", "options": {"match": "nan", "result": {"text": "No data", "color": "gray"}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 8,
+      "title": "SLO2 — Telemetry processing p95 (< 5 s)",
+      "description": "TelemetryProcessingService.ingest p95 including errors and duplicates. Excludes event age and transaction commit. Rolling 5m. Requires a healthy backend scrape and an estimated increase of at least 20 across all series for a p95 estimate.",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((histogram_quantile(0.95, sum by (le) (rate(ecodelivery_telemetry_processing_seconds_bucket{environment=\"$environment\"}[5m]))) >= 0) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count{environment=\"$environment\"}[5m])) >= 20)) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "gray", "value": null}, {"value": 0, "color": "blue"}, {"value": 5, "color": "red"}]}, "noValue": "No data", "mappings": [{"type": "special", "options": {"match": "null", "result": {"text": "No data", "color": "gray"}}}, {"type": "special", "options": {"match": "nan", "result": {"text": "No data", "color": "gray"}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 9,
+      "title": "SLO3 — API 5xx error rate (< 1%)",
+      "description": "Fraction of /api/* responses with status 5xx, displayed as a percentage. Uncertain positive error baselines suppress results below 1%. Measured breaches remain visible. Rolling 5m. Requires a healthy backend scrape and measurable traffic.",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "(\n  (\n    (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))\n    / (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\"}[5m])) > 0)\n  ) >= 0.01\n  or\n  (\n    (\n      (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))\n      / (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\"}[5m])) > 0)\n    ) unless on() (\n      (min_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) > 0)\n      unless (\n        (count_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) == scalar(count_over_time(up{environment=\"$environment\",job=\"ecodelivery-backend\"}[5m])))\n        and (\n          (min_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) == http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"} offset 5m)\n          or ((changes(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) > 0) and http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"} offset 5m)\n        )\n      )\n    )\n  )\n) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 2, "min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "gray", "value": null}, {"value": 0, "color": "blue"}, {"value": 0.01, "color": "red"}]}, "noValue": "No data", "mappings": [{"type": "special", "options": {"match": "null", "result": {"text": "No data", "color": "gray"}}}, {"type": "special", "options": {"match": "nan", "result": {"text": "No data", "color": "gray"}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 10,
+      "title": "Telemetry ingestion rate",
+      "description": "Telemetry ingestion calls per second, including errors and duplicates. Rolling 5m. Requires a healthy backend scrape and measurable traffic.",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 22, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "(sum(rate(ecodelivery_telemetry_processing_seconds_count{environment=\"$environment\"}[5m])) > 0) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "ops", "decimals": 2, "min": 0, "thresholds": {"mode": "absolute", "steps": [{"color": "gray", "value": null}, {"value": 0, "color": "blue"}]}, "noValue": "No data", "mappings": [{"type": "special", "options": {"match": "null", "result": {"text": "No data", "color": "gray"}}}, {"type": "special", "options": {"match": "nan", "result": {"text": "No data", "color": "gray"}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"calcs": ["last"], "fields": "", "values": false}, "colorMode": "value", "graphMode": "none", "justifyMode": "center"}
+    },
+    {
+      "id": 11,
+      "title": "SLO1 — Reservation latency trend (p95, target < 500 ms)",
+      "description": "POST /api/reservations HTTP p95. Rolling 5m. Requires a healthy backend scrape and an estimated increase of at least 20 across all series for a p95 estimate.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 27, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{environment=\"$environment\",method=\"POST\",uri=\"/api/reservations\"}[5m]))) >= 0) and on() (sum(increase(http_server_requests_seconds_count{environment=\"$environment\",method=\"POST\",uri=\"/api/reservations\"}[5m])) >= 20)) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "legendFormat": "POST /api/reservations p95", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}, "spanNulls": false}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.5, "color": "red"}]}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 12,
+      "title": "SLO2 — Telemetry processing latency trend (p95, target < 5 s)",
+      "description": "TelemetryProcessingService.ingest p95 including errors and duplicates. Excludes event age and transaction commit. Rolling 5m. Requires a healthy backend scrape and an estimated increase of at least 20 across all series for a p95 estimate.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 27, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "((histogram_quantile(0.95, sum by (le) (rate(ecodelivery_telemetry_processing_seconds_bucket{environment=\"$environment\"}[5m]))) >= 0) and on() (sum(increase(ecodelivery_telemetry_processing_seconds_count{environment=\"$environment\"}[5m])) >= 20)) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "legendFormat": "Telemetry processing p95", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}, "spanNulls": false}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 5, "color": "red"}]}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "id": 13,
+      "title": "SLO3 — API HTTP 5xx error rate trend (target < 1%)",
+      "description": "Fraction of /api/* responses with status 5xx, displayed as a percentage. Uncertain positive error baselines suppress results below 1%. Measured breaches remain visible. Rolling 5m. Requires a healthy backend scrape and measurable traffic.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 35, "w": 24, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "ecodelivery-prometheus"},
+      "targets": [{"refId": "A", "expr": "(\n  (\n    (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))\n    / (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\"}[5m])) > 0)\n  ) >= 0.01\n  or\n  (\n    (\n      (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))\n      / (sum(rate(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\"}[5m])) > 0)\n    ) unless on() (\n      (min_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) > 0)\n      unless (\n        (count_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) == scalar(count_over_time(up{environment=\"$environment\",job=\"ecodelivery-backend\"}[5m])))\n        and (\n          (min_over_time(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) == http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"} offset 5m)\n          or ((changes(http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"}[5m]) > 0) and http_server_requests_seconds_count{environment=\"$environment\",uri=~\"/api/.*\",status=~\"5..\"} offset 5m)\n        )\n      )\n    )\n  )\n) and on() (up{environment=\"$environment\",job=\"ecodelivery-backend\"} == 1)", "legendFormat": "API 5xx ratio", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "percentunit", "decimals": 2, "min": 0, "color": {"mode": "palette-classic"}, "custom": {"thresholdsStyle": {"mode": "line"}, "spanNulls": false}, "thresholds": {"mode": "absolute", "steps": [{"color": "green"}, {"value": 0.01, "color": "red"}]}, "max": 1}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    }
+  ]
+}
