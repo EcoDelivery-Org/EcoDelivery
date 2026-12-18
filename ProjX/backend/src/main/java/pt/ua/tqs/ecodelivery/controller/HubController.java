@@ -7,7 +7,6 @@ import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -29,17 +28,20 @@ import pt.ua.tqs.ecodelivery.service.NearbyHub;
 /** REST boundary for hubs: inventory management (US01) and hub search and availability discovery (US08). */
 @RestController
 @RequestMapping("/api/hubs")
-@CrossOrigin(origins = "*")
 public class HubController {
 
     private final HubService hubService;
 
     /** US08: company eligibility rules; absent in web-slice tests. */
-    @Autowired(required = false)
     private CompanyPolicyService companyPolicies;
 
     public HubController(HubService hubService) {
         this.hubService = hubService;
+    }
+
+    @Autowired(required = false)
+    void setCompanyPolicies(CompanyPolicyService companyPolicies) {
+        this.companyPolicies = companyPolicies;
     }
 
     /** POST /api/hubs - Provision new hub (US01) */

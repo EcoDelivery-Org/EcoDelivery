@@ -4,7 +4,6 @@ import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -24,7 +23,6 @@ import pt.ua.tqs.ecodelivery.service.BikeService;
 /** REST boundary for vehicle inventory management (US01). */
 @RestController
 @RequestMapping("/api/bikes")
-@CrossOrigin(origins = "*")
 public class BikeController {
 
     private final BikeService bikeService;
