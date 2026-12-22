@@ -1,4 +1,4 @@
-# Load tests (k6) – ECO-52
+# Load tests (k6)
 
 Six k6 tests, one per common type of load test, all running the same user journey against the
 whole application. They validate the Service Level Objectives of the Product Specs (Table 4):
