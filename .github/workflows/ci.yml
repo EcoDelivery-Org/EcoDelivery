@@ -62,7 +62,36 @@ jobs:
           java-version: '21'
           cache: maven
 
+      - name: Check whether SonarQube analysis is needed
+        id: sonar_scope
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        working-directory: .
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          import subprocess
+          from pathlib import PurePosixPath
+
+          run = True
+          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
+              revision = f"{os.environ['BASE']}...{os.environ['HEAD_SHA']}"
+              raw = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision, "--"])
+              paths = {PurePosixPath(os.fsdecode(p)) for p in raw.split(b"\0") if p}
+              # Allow this workflow to accompany docs, but always analyse a workflow-only PR.
+              paths.discard(PurePosixPath(".github/workflows/ci.yml"))
+              run = not paths or not all(
+                  p.name == "README.md" or
+                  (p.parts[0] == "docs" and p.suffix.lower() in {".md", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp"})
+                  for p in paths
+              )
+          print(f"run={str(run).lower()}")
+          PY
+
       - name: Cache SonarQube packages
+        if: steps.sonar_scope.outputs.run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.sonar/cache
@@ -130,10 +159,9 @@ jobs:
           fi
           python3 -B ../scripts/xray_report.py target/cucumber-reports/cucumber.json
 
-      # Only on PRs and on main (the free plan analyses PRs and the main branch)
       - name: SonarQube Cloud analysis + quality gate
         id: sonar
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        if: steps.sonar_scope.outputs.run == 'true'
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -163,6 +191,9 @@ jobs:
             echo "- Maven verify — ${{ steps.maven.outcome }}"
             echo "- PostgreSQL execution — ${{ steps.postgres.outcome }}"
             echo "- SonarCloud Quality Gate — ${{ steps.sonar.outcome }}"
+            if [[ "${{ steps.sonar_scope.outputs.run }}" == false ]]; then
+              echo "  - Documentation PR (may include ci.yml). No application changes."
+            fi
             echo "- Xray import — ${{ steps.xray.outputs.result || steps.xray.outcome }}"
             echo "- Maven upload — ${{ steps.reports.outcome }} — ${{ steps.reports.outputs.artifact-url || 'no artifact uploaded' }}"
           } >> "$GITHUB_STEP_SUMMARY"
