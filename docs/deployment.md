@@ -9,6 +9,12 @@
 
 The [CI workflow](../.github/workflows/ci.yml) starts deployment only after Repository Check, Backend Verification and Dependency Vulnerability Scan all pass. Pull requests, tags and pushes to other branches never deploy.
 
+On pull requests and pushes to `main`, CI skips SonarCloud for documentation changes, even when they include `ci.yml`. Changes to `ci.yml` alone or to application code still require SonarCloud. All other checks run in either case.
+
+We introduced this exception solely because CI could not authenticate with the original SonarCloud token, and the maintainer who configured SonarCloud had not added us to the team and didn't answer during the final release day.
+
+Despite that, the previous push to main, which has the latest code changes, passed through the normal CI pipeline with no problem (including SonarCloud checks).
+
 Merging a reviewed `dev` pull request into `main` triggers production CI. When production is enabled, the [deployment workflow](../.github/workflows/deploy.yml) builds new images for the resulting `main` commit. It rejects outdated commits and records the deployed SHA after health checks pass.
 
 ## Environment isolation

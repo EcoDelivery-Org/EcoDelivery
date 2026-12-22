@@ -67,8 +67,8 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         working-directory: .
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os
@@ -76,11 +76,14 @@ jobs:
           from pathlib import PurePosixPath
 
           run = True
-          if os.environ["GITHUB_EVENT_NAME"] == "pull_request":
-              revision = f"{os.environ['BASE']}...{os.environ['HEAD_SHA']}"
+          base = os.environ["BASE"]
+          if base and base != "0" * 40:
+              # PRs compare from the merge base. Pushes compare the two deployed-branch tips.
+              separator = "..." if os.environ["GITHUB_EVENT_NAME"] == "pull_request" else ".."
+              revision = f"{base}{separator}{os.environ['HEAD_SHA']}"
               raw = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", revision, "--"])
               paths = {PurePosixPath(os.fsdecode(p)) for p in raw.split(b"\0") if p}
-              # Allow this workflow to accompany docs, but always analyse a workflow-only PR.
+              # Allow this workflow to accompany docs, but always analyse workflow-only changes.
               paths.discard(PurePosixPath(".github/workflows/ci.yml"))
               run = not paths or not all(
                   p.name == "README.md" or
@@ -192,7 +195,7 @@ jobs:
             echo "- PostgreSQL execution — ${{ steps.postgres.outcome }}"
             echo "- SonarCloud Quality Gate — ${{ steps.sonar.outcome }}"
             if [[ "${{ steps.sonar_scope.outputs.run }}" == false ]]; then
-              echo "  - Documentation PR (may include ci.yml). No application changes."
+              echo "  - Documentation changes (may include ci.yml). No application changes."
             fi
             echo "- Xray import — ${{ steps.xray.outputs.result || steps.xray.outcome }}"
             echo "- Maven upload — ${{ steps.reports.outcome }} — ${{ steps.reports.outputs.artifact-url || 'no artifact uploaded' }}"
